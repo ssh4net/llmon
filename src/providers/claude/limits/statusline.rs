@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 pub const SNAPSHOT_FILE_NAME: &str = "limits.json";
 const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
@@ -60,7 +59,7 @@ pub fn run(llmon_home: Option<&Path>, wrap: Option<&str>) {
         }
     }
 
-    let wrapped = wrap.and_then(|command| run_wrapped(command, &input));
+    let wrapped = wrap.and_then(|command| crate::providers::run_wrapped(command, &input));
     let line = wrapped.unwrap_or_else(|| {
         parsed
             .as_ref()
@@ -170,34 +169,6 @@ fn status_text(input: &Value) -> String {
     parts.join(" | ")
 }
 
-/// Runs the wrapped status-line command with the same stdin and returns its
-/// stdout, or `None` when it cannot run or fails.
-fn run_wrapped(command: &str, input: &[u8]) -> Option<String> {
-    #[cfg(windows)]
-    let mut child = Command::new("cmd");
-    #[cfg(windows)]
-    child.args(["/C", command]);
-    #[cfg(not(windows))]
-    let mut child = Command::new("sh");
-    #[cfg(not(windows))]
-    child.args(["-c", command]);
-
-    let mut child = child
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input);
-    }
-    let output = child.wait_with_output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,8 +263,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn wrapped_command_receives_stdin_and_its_output_is_used() {
-        let output = run_wrapped("tr a-z A-Z", b"hello").expect("wrapped output");
+        let output = crate::providers::run_wrapped("tr a-z A-Z", b"hello").expect("wrapped output");
         assert_eq!(output, "HELLO");
-        assert_eq!(run_wrapped("exit 3", b""), None);
+        assert_eq!(crate::providers::run_wrapped("exit 3", b""), None);
     }
 }

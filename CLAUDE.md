@@ -282,7 +282,13 @@ that tools touched. See `history_refactoring.md` for why.
   (`28/2`); type 15 steps repeat their call's usage and are never counted.
   Input excludes the cache. A changed file is read again in full; its `-wal`
   counts in the candidate's size and time. The scan opens files read-only and
-  never starts `agy`. Field notes: `docs/sources.md`.
+  never starts `agy`. Its quota comes only from the documented `statusLine`
+  hook (`llmon agy-statusline`, `providers/antigravity/statusline.rs`), which
+  makes no request of its own. Never call a Google endpoint, read the
+  Antigravity token file, or run `agy` on a timer: its terms (section 6) forbid
+  using its tokens in third-party software, and automated use risks the
+  account. Check the live terms before adding anything that talks to `agy` or
+  Google. Field notes: `docs/sources.md`.
 - Neither format is documented. Parsers must tolerate changes and ignore
   unknown record types.
 - Token columns differ between the two; INPUT includes cached input in both:

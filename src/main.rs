@@ -222,6 +222,16 @@ enum Command {
         #[arg(long)]
         wrap: Option<String>,
     },
+    /// Status-line bridge for the Antigravity CLI: set `statusLine.command` in
+    /// its settings.json to `llmon agy-statusline`. Records the quota that
+    /// `agy` passes to the command (no e-mail, path, or title) and prints a
+    /// compact status line. It sends no request to Google.
+    AgyStatusline {
+        /// Existing status-line command to run with the same input; its output
+        /// is printed instead of the built-in line.
+        #[arg(long)]
+        wrap: Option<String>,
+    },
     /// Distributed mode helpers (the mode itself is set in `config.json`).
     Sync {
         #[command(subcommand)]
@@ -410,6 +420,13 @@ async fn main() -> Result<()> {
         // Must stay fast and must never fail Claude Code's status line.
         let home = resolve_llmon_home(args.llmon_home.clone());
         providers::claude::limits::statusline::run(home.as_deref(), wrap.as_deref());
+        return Ok(());
+    }
+
+    if let Some(Command::AgyStatusline { wrap }) = &args.command {
+        // Must stay fast and must never fail the status line of `agy`.
+        let home = resolve_llmon_home(args.llmon_home.clone());
+        providers::antigravity::statusline::run(home.as_deref(), wrap.as_deref());
         return Ok(());
     }
 

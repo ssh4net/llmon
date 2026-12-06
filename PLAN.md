@@ -24,6 +24,7 @@ Reference sources: `_handoff/sources/CoMon` (HEAD `c24855d`, comon 0.5.8) and
 | D11 | Retention | How long to keep usage history; until decided, forever (each archived row records when its log disappeared) | open |
 | D12 | Several machines | Distributed mode: llmon instances exchange usage, projects, and sessions through a shared folder; opt-in (off unless `sync.dir` or `--sync-dir`); see section 10 | decided |
 | D13 | Pages | Each page of screens shows two harnesses side by side: page 1 Codex and Claude, page 2 Antigravity and Grok. Keys `1` / `2` / F3. Gemini CLI is left out for now (it is API-only); a third harness on a page needs a three-way combined view | decided |
+| D14 | Limits of Antigravity and Grok | Antigravity: only from its documented `statusLine` hook (`llmon agy-statusline`), never by calling Google, reading its token, or running `agy` on a timer (terms section 6). Grok: no source exists; a budget set in `config.json` is the only option | decided |
 
 Why D1: ClaudeMon is CoMon 0.5.5 renamed. CoMon added only 2 commits since
 the fork, both UI work. The history browser (`read/catalog.rs`,

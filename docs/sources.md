@@ -220,7 +220,24 @@ rebuilds the summaries database.
   Steps of type 14 are the user's inputs (runs).
 - Project: `trajectory_metadata_blob` (id `main`) field `7` is the workspace
   (`file:///...`).
-- Quota: nothing is stored on disk. `agy -p "/usage"` (and `/quota`) print
-  quota in print mode, which needs a login and the network; llmon does not
-  run it.
+- Quota: nothing is stored on disk. Antigravity's additional terms (section 6,
+  read 2026-12-06; the page shows no date, and press reports say the section was
+  rewritten on Dec 1) forbid using the entitlements or OAuth tokens of
+  Antigravity in third-party software outside its runtime, modifying the
+  runtime or using it as a raw model proxy, and pooling accounts. They allow the
+  unmodified CLI through supported interfaces: headless mode (`agy -p`),
+  hooks, plugins, and the other configuration. A violation can suspend the
+  Antigravity access (with an appeal), not the Google account. So llmon calls
+  no Google endpoint, reads no token file, and does not poll `agy -p
+  "/usage"`: that is permitted use, but it is not documented for polling,
+  forces a live quota refresh, and a start of `agy` updates the program and
+  rewrites the login. The quota comes from the documented `statusLine` hook
+  instead: `agy` runs `statusLine.command` (through `sh -c`, at most every
+  300 ms, 5 s limit, disabled after 30 failures in a row, only in the TUI) and
+  pipes a JSON object to it. Its `quota` object maps bucket ids to
+  `remaining_fraction` or `remaining_amount`, `reset_time`, `reset_in_seconds`,
+  and an optional `disabled`; the bucket ids are not documented (the example
+  has `gemini-weekly`). The object also has the account's e-mail, the
+  directory, the transcript path, and the conversation title: `llmon
+  agy-statusline` keeps none of them.
 - Resume: `agy --conversation <id>`, `agy -c`.

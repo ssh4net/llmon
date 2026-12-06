@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.23
+
+- `llmon agy-statusline`: the first step to the Antigravity quota. Set
+  `statusLine.command` in `~/.gemini/antigravity-cli/settings.json` to it (a
+  documented setting; `--wrap "<your command>"` keeps an existing status line).
+  `agy` then runs it with its status-line JSON, which has the `quota` buckets
+  (share left, reset time), and llmon records a sanitized copy in
+  `<llmon home>/agy-statusline.json` and prints a short line (model, context
+  used, share left per bucket). It makes no request of its own: llmon never
+  calls Google, never starts `agy`, and never reads its credentials, because
+  Antigravity's terms (section 6) forbid using its tokens in third-party
+  software. The e-mail, directory, transcript path, and conversation title in
+  the payload are not kept (the other fields are recorded by name only), the
+  file is private (0600) and written only when something changed or after 30
+  seconds, and bad input still prints a line and exits 0. This version only
+  records: the real bucket names are not documented, so the LIMITS card of
+  Antigravity follows once a real capture shows them.
+
 ## 0.5.22
 
 - Fix the failing CI (Rust workflow): the newer clippy of the stable toolchain

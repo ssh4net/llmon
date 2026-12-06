@@ -2,6 +2,7 @@
 
 pub(crate) mod history;
 mod proto;
+pub(crate) mod statusline;
 pub(crate) mod usage;
 
 use std::path::{Path, PathBuf};

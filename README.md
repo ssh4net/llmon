@@ -37,7 +37,12 @@ right view switch; APISTAT and LIMITS (Codex account screens) are on page 1
 only. The tools are found by their folders (`~/.gemini/antigravity-cli`,
 `~/.grok`). Grok and Antigravity usage and models are read (cost for Grok
 only: Antigravity has no prices yet); their HISTORY comes in a later version,
-and neither tool has limits llmon can read.
+and Grok has no limits llmon can read.
+The Antigravity quota comes from `agy` itself: set `statusLine` in
+`~/.gemini/antigravity-cli/settings.json` to
+`{"type": "command", "command": "llmon agy-statusline"}` (add
+`--wrap "<your command>"` to keep an existing status line). llmon sends
+nothing to Google and never starts `agy`; the card follows in a later version.
 
 Claude Code support is being added. The USAGE screen has three views (`h`
 switches them):
