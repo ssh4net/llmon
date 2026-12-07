@@ -240,4 +240,16 @@ rebuilds the summaries database.
   has `gemini-weekly`). The object also has the account's e-mail, the
   directory, the transcript path, and the conversation title: `llmon
   agy-statusline` keeps none of them.
+  A capture of agy 1.5.25 (2026-12-07, plan "Google AI Pro", model "Gemini 4
+  Neon (High)") has the buckets `gemini-5h`, `gemini-weekly`, `3p-5h`, and
+  `3p-weekly` (third-party models), each with `remaining_fraction` (0-1),
+  `reset_time` (RFC 3339), and `reset_in_seconds`. A bucket that was never used
+  has fraction 1, `reset_time` 1970-01-01T00:00:00Z, and 0 seconds. The other
+  top-level fields seen were `agent_state`, `context_window`, `conversation_id`,
+  `conversation_title`, `cwd`, `cycle_mode`, `email`, `exceeds_200k_tokens`,
+  `model`, `plan_tier`, `product`, `sandbox`, `session_id`, `terminal_width`,
+  `transcript_path`, `vcs`, `version`, and `workspace`. No `disabled` or
+  `remaining_amount` was seen. Family `gemini` is the main limit, the
+  names end in `-5h` or `-weekly`, and anything else is shown under its own
+  name once in use.
 - Resume: `agy --conversation <id>`, `agy -c`.

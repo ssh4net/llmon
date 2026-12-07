@@ -3854,7 +3854,10 @@ fn usage_card_specs(state: &AppState, panel: &UsagePanel, card_width: u16) -> Ve
             CardSpec::limits(value, captions)
         }
         Harness::Antigravity | Harness::Grok => {
-            let input = no_limits_card_input(panel.harness);
+            let input = match panel.harness {
+                Harness::Antigravity => antigravity_limits_card_input(state, now_unix_secs()),
+                _ => no_limits_card_input(panel.harness),
+            };
             let (value, captions) =
                 limits_card_lines(&input, uses_compact_limit_lines(card_width), formatter);
             CardSpec::limits(value, captions)
@@ -7021,6 +7024,11 @@ fn card_with_captions(title: &str, value: &str, captions: &[Option<&str>]) -> Pa
         .wrap(Wrap { trim: true })
 }
 
+/// Rows `text` takes when it is word-wrapped to `width` columns the way
+/// `Paragraph` with `Wrap { trim: true }` draws it: a run of spaces between
+/// two words on a line keeps its width (the padded `Plan:     name` lines of
+/// the cards), the spaces where a line breaks are dropped, and a word longer
+/// than a row is split.
 fn wrapped_line_count(text: &str, width: u16) -> u16 {
     let width = usize::from(width.max(1));
     let mut total = 0_u16;
@@ -7028,8 +7036,21 @@ fn wrapped_line_count(text: &str, width: u16) -> u16 {
     for logical_line in text.split('\n') {
         let mut line_width = 0_usize;
         let mut line_count = 0_u16;
-        for word in logical_line.split_whitespace() {
-            let word_width = UnicodeWidthStr::width(word);
+        let mut chars = logical_line.chars().peekable();
+        while chars.peek().is_some() {
+            let mut gap = 0_usize;
+            while let Some(c) = chars.peek().copied().filter(|c| c.is_whitespace()) {
+                gap = gap.saturating_add(UnicodeWidthChar::width(c).unwrap_or(0));
+                chars.next();
+            }
+            let mut word_width = 0_usize;
+            while let Some(c) = chars.peek().copied().filter(|c| !c.is_whitespace()) {
+                word_width = word_width.saturating_add(UnicodeWidthChar::width(c).unwrap_or(0));
+                chars.next();
+            }
+            if word_width == 0 {
+                continue;
+            }
             if line_width == 0 {
                 if word_width > width {
                     line_count = line_count.saturating_add(word_width.div_ceil(width) as u16);
@@ -7039,7 +7060,7 @@ fn wrapped_line_count(text: &str, width: u16) -> u16 {
                 continue;
             }
 
-            if word_width > width || line_width.saturating_add(1 + word_width) > width {
+            if word_width > width || line_width.saturating_add(gap + word_width) > width {
                 line_count = line_count.saturating_add(1);
                 if word_width > width {
                     line_count = line_count.saturating_add(word_width.div_ceil(width) as u16);
@@ -7048,10 +7069,9 @@ fn wrapped_line_count(text: &str, width: u16) -> u16 {
                     line_width = word_width;
                 }
             } else {
-                line_width = line_width.saturating_add(1 + word_width);
+                line_width = line_width.saturating_add(gap + word_width);
             }
         }
-
         if line_width > 0 || line_count == 0 {
             line_count = line_count.saturating_add(1);
         }
@@ -8101,6 +8121,38 @@ fn codex_limits_card_input(state: &AppState) -> LimitsCardInput {
     }
 }
 
+/// The LIMITS card of Antigravity: the quota `agy` hands to its status line
+/// (`llmon agy-statusline`), drawn like the other cards, with the plan where
+/// the credits are.
+fn antigravity_limits_card_input(state: &AppState, now: i64) -> LimitsCardInput {
+    let Some(limits) = state.antigravity_limits.as_ref() else {
+        if let Some(error) = state.antigravity_limits_error.as_deref() {
+            return LimitsCardInput::Message {
+                head: "Unavailable".to_string(),
+                detail: vec![error.to_string()],
+            };
+        }
+        return LimitsCardInput::Message {
+            head: "Not set up".to_string(),
+            detail: vec![
+                "Set the agy statusLine command to:".to_string(),
+                "llmon agy-statusline".to_string(),
+            ],
+        };
+    };
+    // `agy` runs the command only while it is in use: an old reading says so.
+    let age = now.saturating_sub(limits.captured_at).max(0);
+    let note = (age > crate::providers::claude::limits::usage_cmd::STALE_SNAPSHOT_SECS)
+        .then(|| format!("Status line {} ago", format_reset_countdown(age)))
+        .or_else(|| state.antigravity_limits_error.clone());
+    let plan = limits.plan.as_deref().unwrap_or("--");
+    LimitsCardInput::Limits {
+        limits: Box::new(claude_limits_as_codex(limits)),
+        credits_line: Some(format!("{:<10}{}", "Plan:", plan)),
+        note,
+    }
+}
+
 /// The LIMITS card of a harness whose account limits llmon cannot read.
 fn no_limits_card_input(harness: Harness) -> LimitsCardInput {
     let name = match harness {
@@ -8413,7 +8465,8 @@ fn render_panel_limits_card(
     let input = match panel.harness {
         Harness::Codex => codex_limits_card_input(state),
         Harness::Claude => claude_limits_card_input(state, now_unix_secs()),
-        Harness::Antigravity | Harness::Grok => no_limits_card_input(panel.harness),
+        Harness::Antigravity => antigravity_limits_card_input(state, now_unix_secs()),
+        Harness::Grok => no_limits_card_input(panel.harness),
     };
     render_limits_card(frame, area, state, &input, &title, compact)
 }
@@ -9114,6 +9167,64 @@ mod tests {
         assert_eq!(
             lines(&state).last().map(String::as_str),
             Some("claude /usage failed: timed out")
+        );
+    }
+
+    #[test]
+    fn antigravity_limits_card_shows_the_quota_buckets_and_the_plan() {
+        use crate::providers::claude::limits::{
+            AccountRateLimits, LimitsSourceKind, RateLimitSnapshot, RateLimitWindow,
+        };
+        let system_locale = crate::locale::SystemLocale::default();
+        let formatter = DisplayFormatter::new(crate::locale::DisplayStyle::Classic, &system_locale);
+        let now = now_unix_secs();
+        let lines = |state: &AppState| {
+            let (value, captions) =
+                limits_card_lines(&antigravity_limits_card_input(state, now), false, formatter);
+            std::iter::once(value).chain(captions).collect::<Vec<_>>()
+        };
+
+        // Before the status line has run, the card says how to set it up.
+        let mut state = AppState::for_tests();
+        let texts = lines(&state);
+        assert_eq!(texts[0], "Not set up");
+        assert_eq!(
+            texts.last().map(String::as_str),
+            Some("llmon agy-statusline")
+        );
+        state.antigravity_limits_error = Some("unreadable".to_string());
+        assert_eq!(lines(&state), vec!["Unavailable", "unreadable"]);
+        state.antigravity_limits_error = None;
+
+        // The 5h and weekly buckets are the two windows, with the plan where
+        // the credits are; a third-party bucket in use is the extra line.
+        let window = |used: f64, minutes: f64, reset_in: i64| RateLimitWindow {
+            used_percent: Some(used),
+            window_duration_mins: Some(minutes),
+            resets_at: Some(now + reset_in),
+        };
+        let mut limits = AccountRateLimits::empty(LimitsSourceKind::StatusLine, now - 30);
+        limits.plan = Some("Google AI Pro".to_string());
+        limits.primary = Some(window(75.0, 300.0, 1_107));
+        limits.secondary = Some(window(46.0, 10_080.0, 536_265));
+        limits.buckets.push(RateLimitSnapshot {
+            limit_name: Some("3P wk".to_string()),
+            primary: Some(window(20.0, 10_080.0, 400_000)),
+        });
+        state.antigravity_limits = Some(limits.clone());
+        let texts = lines(&state);
+        assert!(texts[0].starts_with("Weekly:   46% / 54% "), "{texts:?}");
+        assert!(texts[1].starts_with("5h limit: 75% / 25% "), "{texts:?}");
+        assert!(texts[2].starts_with("3P wk:"), "{texts:?}");
+        assert_eq!(texts[3], "Plan:     Google AI Pro");
+        assert_eq!(texts.len(), 4, "a fresh reading has no note: {texts:?}");
+
+        // A reading that agy has not refreshed for a while is noted.
+        limits.captured_at = now - 2 * 3_600;
+        state.antigravity_limits = Some(limits);
+        assert_eq!(
+            lines(&state).last().map(String::as_str),
+            Some("Status line 2h00m ago")
         );
     }
 
@@ -10881,6 +10992,12 @@ mod tests {
     fn wrapped_line_count_matches_word_wrapping_and_long_words() {
         assert_eq!(wrapped_line_count("one two three", 7), 2);
         assert_eq!(wrapped_line_count("abcdefghijk", 10), 2);
+        // Spaces inside a line keep their width, as the cards draw them: the
+        // padded plan line is two rows in 19 columns, not one.
+        assert_eq!(wrapped_line_count("Plan:     Google AI Pro", 19), 2);
+        assert_eq!(wrapped_line_count("Plan:     Google AI Pro", 23), 1);
+        assert_eq!(wrapped_line_count("a   b", 3), 2);
+        assert_eq!(wrapped_line_count("", 5), 1);
         assert!(wrapped_line_count(footer_hint(ActiveScreen::Usage), 48) > 1);
     }
 

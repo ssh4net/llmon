@@ -6,6 +6,12 @@
 //! sanitized copy in `<llmon-home>/agy-statusline.json` and prints a compact
 //! line; the TUI reads that file.
 //!
+//! The TUI turns the capture into limits (`load`): the buckets are named
+//! `<family>-5h` and `<family>-weekly` (`gemini-5h`, `3p-weekly` for the
+//! third-party models). A bucket that was never used has a reset time of 1970
+//! and a reset in 0 seconds: no window is running. The first family
+//! (`gemini`) is the main limit; the others show when they are in use.
+//!
 //! This is the only way llmon learns the quota of `agy`, and it makes no
 //! request of its own: `agy` starts the command, with data it already holds.
 //! llmon never starts `agy`, calls Google, or reads its credentials (the
@@ -19,6 +25,10 @@
 //! transcript path, and the conversation title. None of them is kept: the
 //! other fields are recorded by name only (`seen_keys`).
 
+use crate::providers::claude::limits::{
+    as_f64, as_unix_seconds, AccountRateLimits, LimitsSourceKind, RateLimitSnapshot,
+    RateLimitWindow, FIVE_HOUR_WINDOW_MINS, SEVEN_DAY_WINDOW_MINS,
+};
 use crate::providers::run_wrapped;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -240,6 +250,145 @@ fn load_capture(llmon_home: &Path) -> Option<Capture> {
         return None;
     }
     serde_json::from_slice(&std::fs::read(&path).ok()?).ok()
+}
+
+/// The latest capture as limits; `None` when the status line has not run yet.
+/// Windows whose reset time has passed have no percentage: the old value no
+/// longer applies and the new one is unknown until `agy` runs again.
+pub fn load(llmon_home: &Path, now: i64) -> Result<Option<AccountRateLimits>> {
+    let path = llmon_home.join(CAPTURE_FILE_NAME);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("Unable to inspect {}", path.display()))
+        }
+    };
+    if !meta.file_type().is_file() || meta.len() > MAX_CAPTURE_BYTES {
+        anyhow::bail!(
+            "Refusing to read {}: not a small regular file",
+            path.display()
+        );
+    }
+    let bytes =
+        std::fs::read(&path).with_context(|| format!("Unable to read {}", path.display()))?;
+    let capture: Capture = serde_json::from_slice(&bytes)
+        .with_context(|| format!("Unable to parse {}", path.display()))?;
+    Ok(Some(limits_from_capture(&capture).without_expired(now)))
+}
+
+/// Reset times before this are the 1970 placeholder of a window that is not
+/// running.
+const MIN_REAL_RESET: i64 = 1_000_000_000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Span {
+    FiveHours,
+    Week,
+}
+
+/// One quota bucket.
+struct Bucket {
+    family: String,
+    span: Option<Span>,
+    name: String,
+    window: RateLimitWindow,
+    /// A running window, or part of the quota used.
+    in_use: bool,
+}
+
+fn parse_bucket(id: &str, bucket: &Value, captured_at: i64) -> Option<Bucket> {
+    if bucket.get("disabled").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let (family, span) = match id.rsplit_once('-') {
+        Some((family, "5h")) => (family, Some(Span::FiveHours)),
+        Some((family, "weekly")) => (family, Some(Span::Week)),
+        _ => (id, None),
+    };
+    let fraction = bucket
+        .get("remaining_fraction")
+        .and_then(as_f64)
+        .map(|fraction| fraction.clamp(0.0, 1.0));
+    let resets_at = bucket
+        .get("reset_time")
+        .and_then(as_unix_seconds)
+        .filter(|reset| *reset > MIN_REAL_RESET)
+        .or_else(|| {
+            bucket
+                .get("reset_in_seconds")
+                .and_then(as_f64)
+                .filter(|seconds| *seconds > 0.0)
+                .map(|seconds| captured_at.saturating_add(seconds as i64))
+        });
+    let family_label: String = family
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(6)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    let name = match span {
+        Some(Span::FiveHours) => format!("{family_label} 5h"),
+        Some(Span::Week) => format!("{family_label} wk"),
+        None => clean_text(id, 12),
+    };
+    Some(Bucket {
+        family: family.to_string(),
+        span,
+        name,
+        window: RateLimitWindow {
+            used_percent: fraction.map(|fraction| (1.0 - fraction) * 100.0),
+            window_duration_mins: match span {
+                Some(Span::FiveHours) => Some(FIVE_HOUR_WINDOW_MINS),
+                Some(Span::Week) => Some(SEVEN_DAY_WINDOW_MINS),
+                None => None,
+            },
+            resets_at,
+        },
+        in_use: resets_at.is_some() || fraction.is_some_and(|fraction| fraction < 1.0),
+    })
+}
+
+fn limits_from_capture(capture: &Capture) -> AccountRateLimits {
+    let mut limits = AccountRateLimits::empty(LimitsSourceKind::StatusLine, capture.captured_at);
+    limits.plan = capture.plan_tier.clone();
+    let Some(quota) = capture.quota.as_ref().and_then(Value::as_object) else {
+        return limits;
+    };
+    let buckets: Vec<Bucket> = quota
+        .iter()
+        .filter_map(|(id, bucket)| parse_bucket(id, bucket, capture.captured_at))
+        .collect();
+    // The main limit is the `gemini` family, else the first one in use, else
+    // the first one.
+    let main = buckets
+        .iter()
+        .find(|bucket| bucket.family == "gemini")
+        .or_else(|| buckets.iter().find(|bucket| bucket.in_use))
+        .or_else(|| buckets.first())
+        .map(|bucket| bucket.family.clone());
+    let mut others: Vec<&Bucket> = Vec::new();
+    for bucket in &buckets {
+        if Some(&bucket.family) == main.as_ref() && bucket.span.is_some() {
+            match bucket.span {
+                Some(Span::FiveHours) => limits.primary = Some(bucket.window.clone()),
+                _ => limits.secondary = Some(bucket.window.clone()),
+            }
+        } else if bucket.in_use {
+            others.push(bucket);
+        }
+    }
+    // The weekly bucket of another family first: it is the one that runs out
+    // last.
+    others.sort_by_key(|bucket| bucket.span != Some(Span::Week));
+    limits.buckets = others
+        .into_iter()
+        .map(|bucket| RateLimitSnapshot {
+            limit_name: Some(bucket.name.clone()),
+            primary: Some(bucket.window.clone()),
+        })
+        .collect();
+    limits
 }
 
 /// The line `agy` shows: the model, the context used, and the share of each
@@ -470,6 +619,116 @@ mod tests {
         );
         // Without a home nothing is written and the line is still printed.
         assert!(process(input.as_bytes(), None, None, 1).contains("94% left"));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// The quota of a real capture (values rounded).
+    fn real_quota() -> Value {
+        serde_json::json!({
+            "3p-5h": {"remaining_fraction": 1, "reset_in_seconds": 0,
+                      "reset_time": "1970-01-01T00:00:00Z"},
+            "3p-weekly": {"remaining_fraction": 1, "reset_in_seconds": 0,
+                          "reset_time": "1970-01-01T00:00:00Z"},
+            "gemini-5h": {"remaining_fraction": 0.25, "reset_in_seconds": 1107,
+                          "reset_time": "2026-12-07T04:45:43Z"},
+            "gemini-weekly": {"remaining_fraction": 0.5, "reset_in_seconds": 536265,
+                              "reset_time": "2026-12-13T09:25:01Z"}
+        })
+    }
+
+    fn capture_with(quota: Value) -> Capture {
+        capture(
+            &serde_json::json!({"plan_tier": "Google AI Pro", "quota": quota}),
+            1_796_617_635,
+        )
+    }
+
+    #[test]
+    fn the_gemini_buckets_are_the_main_limits_and_unused_ones_are_hidden() {
+        let limits = limits_from_capture(&capture_with(real_quota()));
+        assert_eq!(limits.source, LimitsSourceKind::StatusLine);
+        assert_eq!(limits.captured_at, 1_796_617_635);
+        assert_eq!(limits.plan.as_deref(), Some("Google AI Pro"));
+        let five = limits.primary.expect("5h window");
+        assert_eq!(five.used_percent, Some(75.0));
+        assert_eq!(five.window_duration_mins, Some(FIVE_HOUR_WINDOW_MINS));
+        assert_eq!(five.resets_at, Some(1_796_618_743));
+        let week = limits.secondary.expect("weekly window");
+        assert_eq!(week.used_percent, Some(50.0));
+        assert_eq!(week.window_duration_mins, Some(SEVEN_DAY_WINDOW_MINS));
+        // The third-party buckets were never used (reset in 1970): not shown.
+        assert!(limits.buckets.is_empty(), "{:?}", limits.buckets);
+    }
+
+    #[test]
+    fn a_bucket_of_another_family_shows_once_it_is_in_use() {
+        let mut quota = real_quota();
+        quota["3p-weekly"] = serde_json::json!({
+            "remaining_fraction": 0.8, "reset_in_seconds": 1000,
+            "reset_time": "2026-12-10T00:00:00Z"
+        });
+        quota["3p-5h"] = serde_json::json!({"remaining_fraction": 0.9});
+        let limits = limits_from_capture(&capture_with(quota));
+        let names: Vec<_> = limits
+            .buckets
+            .iter()
+            .map(|bucket| bucket.limit_name.as_deref().unwrap_or(""))
+            .collect();
+        // The weekly one first.
+        assert_eq!(names, vec!["3P wk", "3P 5h"]);
+        let weekly = limits.buckets[0].primary.as_ref().expect("window");
+        assert_eq!(weekly.used_percent.map(f64::round), Some(20.0));
+        assert_eq!(weekly.window_duration_mins, Some(SEVEN_DAY_WINDOW_MINS));
+    }
+
+    #[test]
+    fn disabled_odd_and_missing_buckets_do_not_break_the_limits() {
+        let quota = serde_json::json!({
+            "gemini-weekly": {"disabled": true},
+            "gemini-5h": {"remaining_fraction": 1.5, "reset_in_seconds": 60},
+            "mystery": {"remaining_fraction": 0.4, "reset_time": "2026-12-10T00:00:00Z"},
+            "broken": 7
+        });
+        let limits = limits_from_capture(&capture_with(quota));
+        assert!(limits.secondary.is_none(), "disabled");
+        // A fraction above 1 is 100% left; no reset time falls back to the
+        // seconds left.
+        let five = limits.primary.expect("5h");
+        assert_eq!(five.used_percent, Some(0.0));
+        assert_eq!(five.resets_at, Some(1_796_617_635 + 60));
+        // A bucket of an unknown kind has no window length.
+        let mystery = &limits.buckets[0];
+        assert_eq!(mystery.limit_name.as_deref(), Some("mystery"));
+        assert_eq!(
+            mystery
+                .primary
+                .as_ref()
+                .and_then(|w| w.window_duration_mins),
+            None
+        );
+        // No quota at all is an empty reading, not an error.
+        let empty = limits_from_capture(&capture(&serde_json::json!({"version": "1"}), 5));
+        assert!(!empty.has_windows());
+    }
+
+    #[test]
+    fn the_stored_capture_loads_as_limits_and_expires_windows() {
+        let home = temp_dir("load");
+        assert!(load(&home, 1).expect("missing is fine").is_none());
+        process(
+            serde_json::json!({"plan_tier": "Google AI Pro", "quota": real_quota()})
+                .to_string()
+                .as_bytes(),
+            Some(&home),
+            None,
+            1_796_617_635,
+        );
+        let limits = load(&home, 1_796_617_700).expect("load").expect("capture");
+        assert_eq!(limits.primary.and_then(|w| w.used_percent), Some(75.0));
+        // After the 5h reset the old percentage is gone; the week stays.
+        let later = load(&home, 1_796_619_000).expect("load").expect("capture");
+        assert_eq!(later.primary.and_then(|w| w.used_percent), None);
+        assert_eq!(later.secondary.and_then(|w| w.used_percent), Some(50.0));
         let _ = std::fs::remove_dir_all(home);
     }
 

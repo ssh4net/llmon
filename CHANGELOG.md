@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.24
+
+- The Antigravity LIMITS card shows the quota from `llmon agy-statusline`
+  (the status-line capture of 0.5.23). A real capture (agy 1.5.25, Google AI
+  Pro) has four buckets: `gemini-5h`, `gemini-weekly`, and `3p-5h` and
+  `3p-weekly` for the third-party models. The `gemini` buckets are the 5h and
+  weekly limits of the card (share used and left, reset time, the weekly pace
+  colors and gauge), the plan is where the credits are, and a `3p` bucket
+  appears as an extra line once it is in use: an unused one has a reset time
+  of 1970 and a reset in 0 seconds, which means no window is running. Windows
+  whose reset has passed lose their percentage. An old reading says "Status
+  line 2h00m ago" (agy runs the command only while it is in use), and before
+  the first run the card says how to set it up. The file is read every 10
+  seconds; nothing is sent to Google and `agy` is never started.
+- The card's line counter keeps the width of a run of spaces, as the card draws
+  it: a padded line like `Plan:     Google AI Pro` that wraps took one row in
+  the count and two on screen, so the gauge was drawn over its second row.
+
 ## 0.5.23
 
 - `llmon agy-statusline`: the first step to the Antigravity quota. Set

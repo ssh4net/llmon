@@ -42,7 +42,9 @@ The Antigravity quota comes from `agy` itself: set `statusLine` in
 `~/.gemini/antigravity-cli/settings.json` to
 `{"type": "command", "command": "llmon agy-statusline"}` (add
 `--wrap "<your command>"` to keep an existing status line). llmon sends
-nothing to Google and never starts `agy`; the card follows in a later version.
+nothing to Google and never starts `agy`. The card shows the 5h and weekly
+buckets, the plan, and how old the reading is (`agy` runs the command only
+while it is in use).
 
 Claude Code support is being added. The USAGE screen has three views (`h`
 switches them):

@@ -532,6 +532,9 @@ enum RangeScreenCommand {
 enum AppEvent {
     UsageUpdated(crate::harness::Harness, Result<LocalUsageSnapshot>),
     ClaudeLimitsUpdated(Result<ClaudeLimits>),
+    /// A read of the quota `llmon agy-statusline` recorded; `None` before the
+    /// status line has run.
+    AntigravityLimitsUpdated(Result<Option<ClaudeLimits>>),
     /// The `claude -p /usage` fallback failed (`Some`) or recovered (`None`).
     ClaudeLimitsPollError(Option<String>),
     ClaudeLimitsUnavailable {
@@ -998,6 +1001,9 @@ pub(crate) struct AppState {
 
     pub(crate) claude_limits: Option<ClaudeLimits>,
     pub(crate) claude_limits_updated_at: Option<Instant>,
+    /// The Antigravity quota from the status-line capture.
+    pub(crate) antigravity_limits: Option<ClaudeLimits>,
+    pub(crate) antigravity_limits_error: Option<String>,
     pub(crate) claude_limits_error: Option<String>,
     pub(crate) claude_limits_notice: Option<String>,
     pub(crate) claude_limits_poll_error: Option<String>,
@@ -1729,6 +1735,39 @@ async fn run_inner(
         });
     }
 
+    // Spawn the reader of the Antigravity quota: a small private file that
+    // `llmon agy-statusline` rewrites while `agy` runs. Nothing is sent
+    // anywhere, and `agy` is never started.
+    {
+        let evt_tx = evt_tx.clone();
+        let llmon_home = config.llmon_home.clone();
+        let mut shutdown_rx = shutdown_rx.clone();
+        tokio::spawn(async move {
+            loop {
+                let home = llmon_home.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    crate::providers::antigravity::statusline::load(
+                        &home,
+                        crate::providers::claude::limits::unix_now(),
+                    )
+                })
+                .await;
+                let Ok(result) = result else { return };
+                if evt_tx
+                    .send(AppEvent::AntigravityLimitsUpdated(result))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                tokio::select! {
+                    _ = shutdown_rx.changed() => return,
+                    _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                }
+            }
+        });
+    }
+
     // Spawn limits worker (Codex app-server).
     {
         let evt_tx = evt_tx.clone();
@@ -1969,6 +2008,8 @@ async fn run_inner(
         grok_usage_error: None,
         claude_limits: None,
         claude_limits_updated_at: None,
+        antigravity_limits: None,
+        antigravity_limits_error: None,
         claude_limits_error: None,
         claude_limits_notice: None,
         claude_limits_poll_error: None,
@@ -3460,6 +3501,17 @@ fn handle_app_event(state: &mut AppState, evt: AppEvent) -> bool {
             }
             true
         }
+        AppEvent::AntigravityLimitsUpdated(result) => {
+            match result {
+                Ok(limits) => {
+                    state.antigravity_limits = limits;
+                    state.antigravity_limits_error = None;
+                }
+                // Keep the last good data next to the error.
+                Err(err) => state.antigravity_limits_error = Some(format!("{err:#}")),
+            }
+            true
+        }
         AppEvent::ClaudeLimitsPollError(error) => {
             state.claude_limits_poll_error = error;
             true
@@ -4080,6 +4132,8 @@ impl AppState {
             grok_usage_error: None,
             claude_limits: None,
             claude_limits_updated_at: None,
+            antigravity_limits: None,
+            antigravity_limits_error: None,
             claude_limits_error: None,
             claude_limits_notice: None,
             claude_limits_poll_error: None,
