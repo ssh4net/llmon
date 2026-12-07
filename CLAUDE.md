@@ -122,9 +122,11 @@ same layout; differences are noted per module.
   labels, then drop the TOKENS prefix, and shorten the left title rather
   than cut it mid-word. A chart draws the MODELS line of its harness as its
   last row inside the border (`UsageChartInput::models_footer`), so it does not
-  scroll with the periods. The color swatches are a row of their own under the
-  controls line (`render_theme_swatches`; `usage_controls_height` counts it and
-  APISTAT keeps the row empty). The combined view stacks two labeled
+  scroll with the periods. The color swatches are at the right end of the
+  row under the controls line, on the row of the reset summary
+  (`render_theme_swatches`; the summary wraps in what `theme_swatches_reserve`
+  leaves, and `usage_controls_height` is the same with or without a summary,
+  which APISTAT matches). The combined view stacks two labeled
   panels' card groups (one row each), then draws both charts in equal-width
   halves from `aligned_usage_days`, so the days line up and one scroll offset
   drives both. Each card group puts three cards in each of the same halves

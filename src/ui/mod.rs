@@ -817,10 +817,18 @@ fn render_api_stats(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
     }
 }
 
-/// One row more than the controls and the reset summary: USAGE has its color
-/// swatches there, and the two screens keep their cards at the same level.
+/// As tall as the controls of USAGE, which has its color swatches at the right
+/// of the reset summary: the two screens keep their cards at the same level.
 fn api_stat_controls_height(summary: Option<&str>, width: u16) -> u16 {
-    2_u16.saturating_add(reset_summary_height(summary, width.saturating_sub(2), None))
+    let row_width = width.saturating_sub(2);
+    1_u16.saturating_add(
+        reset_summary_height(
+            summary,
+            row_width.saturating_sub(theme_swatches_reserve(row_width)),
+            None,
+        )
+        .max(CONTROLS_SECOND_ROW_HEIGHT),
+    )
 }
 
 fn render_api_stat_controls(
@@ -829,14 +837,13 @@ fn render_api_stat_controls(
     state: &mut AppState,
     reset_summary: Option<&str>,
 ) {
-    let reset_height = reset_summary_height(reset_summary, area.width.saturating_sub(2), None);
+    let row_width = area.width.saturating_sub(2);
+    let reserve = theme_swatches_reserve(row_width);
+    let reset_height = reset_summary_height(reset_summary, row_width.saturating_sub(reserve), None)
+        .max(CONTROLS_SECOND_ROW_HEIGHT);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(reset_height),
-        ])
+        .constraints([Constraint::Length(1), Constraint::Length(reset_height)])
         .split(area);
 
     let bars = pill("BARS", state.api_stat_graph == ApiStatGraph::Bars);
@@ -933,7 +940,12 @@ fn render_api_stat_controls(
     );
 
     if let Some(text) = reset_summary {
-        let _ = render_reset_summary(frame, inset_header_area(chunks[2]), text, None);
+        let second = inset_header_area(chunks[1]);
+        let summary_area = Rect {
+            width: second.width.saturating_sub(reserve),
+            ..second
+        };
+        let _ = render_reset_summary(frame, summary_area, text, None);
     }
 }
 
@@ -3698,18 +3710,19 @@ fn render_usage_controls(
     reset_summary: Option<&str>,
     reset_button: Option<&LimitResetButtonView>,
 ) -> Option<WeeklyPaceHover> {
+    // The row under the controls has the reset summary at the left and the
+    // color swatches at the right; the summary wraps in what they leave.
+    let row_width = area.width.saturating_sub(2);
+    let reserve = theme_swatches_reserve(row_width);
     let reset_height = reset_summary_height(
         reset_summary,
-        area.width.saturating_sub(2),
+        row_width.saturating_sub(reserve),
         reset_button.map(LimitResetButtonView::width),
-    );
+    )
+    .max(CONTROLS_SECOND_ROW_HEIGHT);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(reset_height),
-        ])
+        .constraints([Constraint::Length(1), Constraint::Length(reset_height)])
         .split(area);
 
     let workspace_label = state
@@ -3754,19 +3767,23 @@ fn render_usage_controls(
         ],
     );
 
-    // The label is a badge with a space in front of its text: one column to
-    // the left puts COLOR under the W of WORKSPACE.
-    let swatch_area = inset_header_area(chunks[1]);
-    let swatch_area = Rect {
-        x: swatch_area.x.saturating_sub(1),
-        width: swatch_area.width.saturating_add(1),
-        ..swatch_area
+    let second = inset_header_area(chunks[1]);
+    if reserve > 0 {
+        render_theme_swatches(
+            frame,
+            Rect {
+                height: 1,
+                ..second
+            },
+            state,
+        );
+    }
+    let summary_area = Rect {
+        width: second.width.saturating_sub(reserve),
+        ..second
     };
-    render_theme_swatches(frame, swatch_area, state);
-
-    let button_area = reset_summary.and_then(|text| {
-        render_reset_summary(frame, inset_header_area(chunks[2]), text, reset_button)
-    });
+    let button_area = reset_summary
+        .and_then(|text| render_reset_summary(frame, summary_area, text, reset_button));
     let button = reset_button?;
     let button_area = button_area?;
     if button.clickable {
@@ -6563,30 +6580,45 @@ fn render_top_models(frame: &mut Frame<'_>, area: Rect, state: &mut AppState, pa
     frame.render_widget(Paragraph::new(Line::from(spans)), models_area);
 }
 
-/// The color theme control of the USAGE screen: a COLOR label, the chart fill
-/// toggle (`#`), and a swatch per theme, which sets the theme of the selected
-/// harness. Left-aligned in `area`.
+/// Columns of the color theme control: the chart fill toggle (`#`) and a
+/// swatch per theme.
+fn theme_swatches_width() -> u16 {
+    THEME_MODE_SELECTOR_WIDTH.saturating_add(
+        u16::try_from(AccentTheme::ALL.len())
+            .unwrap_or(u16::MAX)
+            .saturating_mul(THEME_SWATCH_WIDTH),
+    )
+}
+
+const THEME_MODE_SELECTOR_WIDTH: u16 = 2;
+const THEME_SWATCH_WIDTH: u16 = 2;
+/// Narrower than this, the controls row has no room for the swatches.
+const THEME_SWATCHES_MIN_ROW_WIDTH: u16 = 80;
+
+/// Columns the swatches take at the right end of a row `row_width` wide, with
+/// a gap before them; 0 when the row is too narrow for them.
+fn theme_swatches_reserve(row_width: u16) -> u16 {
+    if row_width >= THEME_SWATCHES_MIN_ROW_WIDTH {
+        theme_swatches_width().saturating_add(2)
+    } else {
+        0
+    }
+}
+
+/// The color theme control of the USAGE screen: the chart fill toggle (`#`)
+/// and a swatch per theme, which sets the theme of the selected harness.
+/// Aligned to the right end of `area`.
 fn render_theme_swatches(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
-    const MODE_SELECTOR_WIDTH: u16 = 2;
-    const SWATCH_WIDTH: u16 = 2;
-    let accent = state.accent_text_color();
-    let label = control_group_label("COLOR", accent);
-    let label_width =
-        u16::try_from(UnicodeWidthStr::width(label.content.as_ref()) + 1).unwrap_or(u16::MAX);
-    let swatches_width = u16::try_from(AccentTheme::ALL.len())
-        .unwrap_or(u16::MAX)
-        .saturating_mul(SWATCH_WIDTH);
-    let total = label_width
-        .saturating_add(MODE_SELECTOR_WIDTH)
-        .saturating_add(swatches_width);
+    let total = theme_swatches_width();
     if area.width < total || area.height == 0 {
         return;
     }
-    let selector_x = area.x.saturating_add(label_width);
+    let x = area.x.saturating_add(area.width - total);
     state.ui_hit_targets.push(UiHitTarget {
-        area: Rect::new(selector_x, area.y, 1, 1),
+        area: Rect::new(x, area.y, 1, 1),
         action: UiClickAction::ToggleBarFillMode,
     });
+    let accent = state.accent_text_color();
     let mode_style = match state.bar_fill_mode {
         BarFillMode::Semigraphic => Style::default().fg(accent).add_modifier(Modifier::BOLD),
         BarFillMode::DualColorBackground => Style::default()
@@ -6594,18 +6626,13 @@ fn render_theme_swatches(frame: &mut Frame<'_>, area: Rect, state: &mut AppState
             .bg(accent)
             .add_modifier(Modifier::BOLD),
     };
-    let mut spans = vec![
-        label,
-        Span::raw(" "),
-        Span::styled("#", mode_style),
-        Span::raw(" "),
-    ];
+    let mut spans = vec![Span::styled("#", mode_style), Span::raw(" ")];
     for (index, theme) in AccentTheme::ALL.iter().copied().enumerate() {
-        let swatch_x = selector_x
-            .saturating_add(MODE_SELECTOR_WIDTH)
-            .saturating_add((index as u16).saturating_mul(SWATCH_WIDTH));
+        let swatch_x = x
+            .saturating_add(THEME_MODE_SELECTOR_WIDTH)
+            .saturating_add((index as u16).saturating_mul(THEME_SWATCH_WIDTH));
         state.ui_hit_targets.push(UiHitTarget {
-            area: Rect::new(swatch_x, area.y, SWATCH_WIDTH, 1),
+            area: Rect::new(swatch_x, area.y, THEME_SWATCH_WIDTH, 1),
             action: UiClickAction::SetAccentTheme(theme),
         });
         let (accent_color, accent_bright_color) = theme.colors();
@@ -6614,7 +6641,7 @@ fn render_theme_swatches(frame: &mut Frame<'_>, area: Rect, state: &mut AppState
     }
     frame.render_widget(
         Paragraph::new(Line::from(spans)),
-        Rect::new(area.x, area.y, total, 1),
+        Rect::new(x, area.y, total, 1),
     );
 }
 
@@ -7483,13 +7510,23 @@ fn reset_summary_height(summary: Option<&str>, width: u16, button_width: Option<
         .unwrap_or(0)
 }
 
-/// The controls line, the row of color swatches under it, and the reset summary.
+/// Rows under the controls line, at least: the swatches and the spacer after
+/// them, which the reset summary shares (its text, then a spacer row).
+const CONTROLS_SECOND_ROW_HEIGHT: u16 = 2;
+
+/// The controls line, and under it the reset summary with the color swatches
+/// at the right of its first row (always two rows at least, with or without
+/// a summary).
 fn usage_controls_height(summary: Option<&str>, width: u16, button_width: Option<u16>) -> u16 {
-    2_u16.saturating_add(reset_summary_height(
-        summary,
-        width.saturating_sub(2),
-        button_width,
-    ))
+    let row_width = width.saturating_sub(2);
+    1_u16.saturating_add(
+        reset_summary_height(
+            summary,
+            row_width.saturating_sub(theme_swatches_reserve(row_width)),
+            button_width,
+        )
+        .max(CONTROLS_SECOND_ROW_HEIGHT),
+    )
 }
 
 fn activity_controls_height(summary: Option<&str>, width: u16) -> u16 {
@@ -11197,7 +11234,20 @@ mod tests {
     }
 
     #[test]
-    fn the_color_swatches_are_in_the_top_left_corner_under_the_controls() {
+    fn the_color_swatches_are_at_the_right_on_the_row_of_the_limit_resets() {
+        let swatch_targets = |state: &AppState| -> Vec<UiHitTarget> {
+            state
+                .ui_hit_targets
+                .iter()
+                .filter(|target| {
+                    matches!(
+                        target.action,
+                        UiClickAction::SetAccentTheme(_) | UiClickAction::ToggleBarFillMode
+                    )
+                })
+                .cloned()
+                .collect()
+        };
         for view in [
             HarnessView::Combined,
             HarnessView::Codex,
@@ -11206,36 +11256,82 @@ mod tests {
             let mut state = all_page_state();
             state.harness_view = view;
             let text = render_screen_text(&mut state, 200, 62);
-            let lines: Vec<&str> = text.lines().collect();
             let controls = rows_with(&text, "WORKSPACE");
-            let swatches = rows_with(&text, "COLOR");
-            assert_eq!((controls.len(), swatches.len()), (1, 1), "{view:?}\n{text}");
-            assert_eq!(swatches[0], controls[0] + 1, "{view:?}");
-            // At the left, below WORKSPACE.
-            let column = lines[swatches[0]].find("COLOR").expect("label");
-            assert_eq!(column, lines[controls[0]].find("WORKSPACE").expect("label"));
+            let resets = rows_with(&text, "LIMIT RESETS");
+            // Only Codex has limit resets: the other single views have the row
+            // for the swatches alone.
+            let has_resets = view != HarnessView::Antigravity;
+            assert_eq!(
+                (controls.len(), resets.len()),
+                (1, usize::from(has_resets)),
+                "{view:?}\n{text}"
+            );
+            // The row under the controls, the one of the limit resets.
+            let row_index = controls[0] + 1;
+            if has_resets {
+                assert_eq!(resets[0], row_index, "{view:?}");
+            }
 
-            // One swatch per theme and the fill toggle, all on that row.
-            let row = u16::try_from(swatches[0]).expect("row");
-            let themes: Vec<_> = state
-                .ui_hit_targets
+            // The fill toggle and one swatch per theme, on that row, at the
+            // right end of the controls line.
+            let targets = swatch_targets(&state);
+            assert_eq!(
+                targets.len(),
+                crate::app::AccentTheme::ALL.len() + 1,
+                "{view:?}"
+            );
+            let row = u16::try_from(row_index).expect("row");
+            assert!(
+                targets.iter().all(|target| target.area.y == row),
+                "{view:?}"
+            );
+            let right_edge = targets
                 .iter()
-                .filter(|target| matches!(target.action, UiClickAction::SetAccentTheme(_)))
-                .collect();
-            assert_eq!(themes.len(), crate::app::AccentTheme::ALL.len(), "{view:?}");
-            assert!(themes.iter().all(|target| target.area.y == row), "{view:?}");
-            assert!(state.ui_hit_targets.iter().any(|target| {
-                matches!(target.action, UiClickAction::ToggleBarFillMode) && target.area.y == row
-            }));
-            // The swatches are no longer at the end of the MODELS lines.
+                .map(|target| target.area.x + target.area.width)
+                .max()
+                .expect("targets");
+            let controls_line = text.lines().nth(controls[0]).expect("controls");
+            let controls_end = controls_line.trim_end_matches(['\u{2502}', ' ']);
+            let end_column = u16::try_from(controls_end.chars().count()).expect("width");
+            // (The last pill has a space after its text.)
+            assert_eq!(
+                right_edge,
+                end_column + 1,
+                "{view:?}: flush with the controls"
+            );
+            // The limit resets text does not reach them, and the MODELS lines
+            // do not end with swatches any more.
+            if has_resets {
+                let resets_line = text.lines().nth(resets[0]).expect("resets");
+                let resets_end = resets_line
+                    .find("RESET")
+                    .map(|at| resets_line[..at].chars().count() + "RESET".len())
+                    .expect("button");
+                let first_target = targets.iter().map(|target| target.area.x).min().expect("x");
+                assert!(usize::from(first_target) > resets_end, "{view:?}");
+            }
             for strip in rows_with(&text, "MODELS   ") {
-                assert!(
-                    !lines[strip].contains(" # ") && !lines[strip].trim_end().ends_with(" #"),
-                    "{}",
-                    lines[strip]
-                );
+                let line = text.lines().nth(strip).expect("strip");
+                assert!(!line.trim_end().ends_with(" #"), "{line}");
             }
         }
+
+        // Without a limit reset summary the row is still there for them.
+        let mut state = all_page_state();
+        state.limits = None;
+        let text = render_screen_text(&mut state, 200, 62);
+        let controls = rows_with(&text, "WORKSPACE");
+        assert!(rows_with(&text, "LIMIT RESETS").is_empty());
+        let targets = swatch_targets(&state);
+        assert_eq!(targets.len(), crate::app::AccentTheme::ALL.len() + 1);
+        assert!(targets
+            .iter()
+            .all(|target| usize::from(target.area.y) == controls[0] + 1));
+
+        // A narrow terminal has no room for them and keeps the summary whole.
+        let mut state = all_page_state();
+        let _ = render_screen_text(&mut state, 70, 62);
+        assert!(swatch_targets(&state).is_empty());
     }
 
     #[test]
@@ -11587,12 +11683,22 @@ mod tests {
     fn reset_summary_height_accounts_for_its_label() {
         let summary = "3 available | earliest expires 18 Jul";
         assert!(reset_summary_height(Some(summary), 24, None) > wrapped_line_count(summary, 24));
-        // The controls and the row of color swatches under them.
-        assert_eq!(usage_controls_height(None, 80, Some(7)), 2);
+        // The controls, and under them the row of color swatches (the reset
+        // summary shares it) and a spacer: three rows with or without one.
+        assert_eq!(usage_controls_height(None, 80, Some(7)), 3);
+        assert_eq!(usage_controls_height(Some("1 available"), 200, Some(7)), 3);
         assert_eq!(activity_controls_height(None, 80), 1);
+        // Too narrow for the swatches, the summary has the whole row.
         assert_eq!(
             usage_controls_height(Some(summary), 24, Some(7)),
-            2 + reset_summary_height(Some(summary), 22, Some(7))
+            1 + reset_summary_height(Some(summary), 22, Some(7))
+        );
+        // Wide enough, it wraps in what the swatches leave.
+        let reserve = theme_swatches_reserve(98);
+        assert!(reserve > 0);
+        assert_eq!(
+            usage_controls_height(Some(summary), 100, Some(7)),
+            1 + reset_summary_height(Some(summary), 98 - reserve, Some(7))
         );
         assert_eq!(
             activity_controls_height(Some(summary), 24),
@@ -11600,7 +11706,7 @@ mod tests {
         );
         assert_eq!(
             api_stat_controls_height(Some(summary), 24),
-            2 + reset_summary_height(Some(summary), 22, None)
+            1 + reset_summary_height(Some(summary), 22, None)
         );
     }
 

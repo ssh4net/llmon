@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.28
+
+- USAGE: the color swatches are at the top right, aligned to the right end of
+  the controls line, on the same row as the LIMIT RESETS summary (without the
+  COLOR label and without a row of their own: that row is the one the reset
+  summary always had, with its spacer). The summary wraps in the room they
+  leave, they are left out on a terminal narrower than 80 columns, and the
+  row (swatches and a spacer) is there with or without a reset summary, so the
+  cards are at the same level either way. APISTAT keeps the same height.
+
 ## 0.5.27
 
 - USAGE: the color swatches (the chart fill toggle `#` and one swatch per
