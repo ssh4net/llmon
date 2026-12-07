@@ -120,7 +120,9 @@ same layout; differences are noted per module.
   (`horizontal_chart_layout` computes the geometry before the frame is
   drawn; `render_token_heading` draws it). Narrow charts use the short
   labels, then drop the TOKENS prefix, and shorten the left title rather
-  than cut it mid-word. The combined view stacks two labeled
+  than cut it mid-word. A chart draws the MODELS line of its harness as its
+  last row inside the border (`UsageChartInput::models_footer`), so it does not
+  scroll with the periods. The combined view stacks two labeled
   panels' card groups (one row each), then draws both charts in equal-width
   halves from `aligned_usage_days`, so the days line up and one scroll offset
   drives both. Each card group puts three cards in each of the same halves

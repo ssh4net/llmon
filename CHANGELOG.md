@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.26
+
+- USAGE: the MODELS line (the range switch and the top models) is now the last
+  row inside each chart box instead of a strip under it, in every layout (the
+  ALL page, the pairs, and a single tool). It stays where it is when the
+  periods scroll: the days scroll in the rows above it, and the scrollbar
+  stops before it. The charts that gave up the three rows of the strip get
+  them back, less the one row of the line.
+
 ## 0.5.25
 
 - A main page with all four tools: ALL. Its combined view is a 2 x 2 grid,

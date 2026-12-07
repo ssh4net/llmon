@@ -2430,9 +2430,9 @@ fn render_single_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState, 
             days: &days,
             owns_viewport: true,
             selected: false,
+            models_footer: Some(true),
         },
     );
-    render_top_models(frame, chunks[3], state, &panel, true);
     if let Some(hover) = reset_hover.or(weekly_hover) {
         render_weekly_pace_tooltip(frame, area, hover.mouse, &hover.text);
     }
@@ -2481,7 +2481,6 @@ fn render_combined_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState
             // As in `usage_layout`: the cards keep their height and the
             // charts take what is left.
             Constraint::Fill(1),
-            Constraint::Length(3),
         ])
         .split(area);
 
@@ -2536,6 +2535,7 @@ fn render_combined_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState
             days: &left_periods,
             owns_viewport: false,
             selected: focus == left_harness,
+            models_footer: Some(false),
         },
     );
     render_usage_chart(
@@ -2547,6 +2547,7 @@ fn render_combined_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState
             days: &right_periods,
             owns_viewport: false,
             selected: focus == right_harness,
+            models_footer: Some(true),
         },
     );
     // Both charts scroll together; the wheel works over either one. A click
@@ -2559,9 +2560,6 @@ fn render_combined_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState
         });
     }
 
-    let (left_models, right_models) = equal_halves(chunks[4]);
-    render_top_models(frame, left_models, state, &left, false);
-    render_top_models(frame, right_models, state, &right, true);
     if let Some(hover) = reset_hover.or(left_hover).or(right_hover) {
         render_weekly_pace_tooltip(frame, area, hover.mouse, &hover.text);
     }
@@ -2738,7 +2736,7 @@ fn render_all_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
         });
     }
 
-    // Charts: two rows, each with a strip of top models under it.
+    // Charts: two rows, each chart with its top models as the last line inside.
     let zone = state.usage_zone;
     let lists: Vec<&[UsageDay]> = [&codex, &claude, &antigravity, &grok]
         .iter()
@@ -2764,14 +2762,9 @@ fn render_all_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
     .split(chunks[3]);
     let focus = state.usage_focus;
     for (row, left_index, right_index) in [(rows[0], 0, 2), (rows[1], 1, 3)] {
-        let parts = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).split(row);
-        let (left_chart, right_chart) = equal_halves(parts[0]);
-        let (left_models, right_models) = equal_halves(parts[1]);
+        let (left_chart, right_chart) = equal_halves(row);
         let panels = [&codex, &claude, &antigravity, &grok];
-        for (chart, models, index) in [
-            (left_chart, left_models, left_index),
-            (right_chart, right_models, right_index),
-        ] {
+        for (chart, index) in [(left_chart, left_index), (right_chart, right_index)] {
             let panel = panels[index];
             render_usage_chart(
                 frame,
@@ -2782,14 +2775,14 @@ fn render_all_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
                     days: &periods[index],
                     owns_viewport: false,
                     selected: focus == panel.harness,
+                    // The theme swatches sit at the end of the last line.
+                    models_footer: Some(index == 3),
                 },
             );
             state.ui_hit_targets.push(UiHitTarget {
                 area: chart,
                 action: UiClickAction::SetUsageFocus(panel.harness),
             });
-            // The theme swatches sit at the end of the last strip.
-            render_top_models(frame, models, state, panel, index == 3);
         }
     }
     state.usage_scroll_area = Some(chunks[3]);
@@ -3042,7 +3035,7 @@ fn aligned_usage_days_all(lists: &[&[UsageDay]]) -> Vec<Vec<UsageDay>> {
     lists.iter().map(|list| pad(list)).collect()
 }
 
-fn usage_layout(area: Rect, controls_height: u16, cards_height: u16) -> [Rect; 4] {
+fn usage_layout(area: Rect, controls_height: u16, cards_height: u16) -> [Rect; 3] {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -3053,10 +3046,9 @@ fn usage_layout(area: Rect, controls_height: u16, cards_height: u16) -> [Rect; 4
             // order to preserve the chart's minimum height. Let the chart consume the remaining
             // space and degrade first instead.
             Constraint::Fill(1),
-            Constraint::Length(3),
         ])
         .split(area);
-    [chunks[0], chunks[1], chunks[2], chunks[3]]
+    [chunks[0], chunks[1], chunks[2]]
 }
 
 /// ACTIVITY: the cards of a single-harness view, then one heatmap per
@@ -5170,7 +5162,15 @@ struct UsageChartInput<'a> {
     days: &'a [UsageDay],
     owns_viewport: bool,
     selected: bool,
+    /// The MODELS line of the harness, drawn as the last row inside the
+    /// chart's border: it stays where it is while the periods scroll above
+    /// it. `Some(true)` also draws the theme swatches at its end.
+    models_footer: Option<bool>,
 }
+
+/// Rows a chart needs at least to keep a MODELS line inside it: the borders,
+/// the top padding, two periods, and the line.
+const CHART_MIN_HEIGHT_WITH_MODELS: u16 = 7;
 
 fn render_usage_chart(
     frame: &mut Frame<'_>,
@@ -5178,6 +5178,50 @@ fn render_usage_chart(
     state: &mut AppState,
     panel: &UsagePanel,
     input: UsageChartInput<'_>,
+) {
+    let footer = input
+        .models_footer
+        .filter(|_| area.height >= CHART_MIN_HEIGHT_WITH_MODELS);
+    render_usage_chart_body(
+        frame,
+        area,
+        state,
+        panel,
+        input,
+        u16::from(footer.is_some()),
+    );
+    if let Some(show_style_selector) = footer {
+        // The last row inside the border, as wide as the chart's own rows.
+        let inner = chart_inner_area(area);
+        let strip = Rect {
+            y: inner.y.saturating_add(inner.height).saturating_sub(1),
+            height: 1,
+            ..inner
+        };
+        render_top_models(frame, strip, state, panel, show_style_selector);
+    }
+}
+
+/// The area inside a chart's border and padding.
+fn chart_inner_area(area: Rect) -> Rect {
+    inset_with_border_and_padding(
+        area,
+        Padding {
+            left: 2,
+            right: 2,
+            top: 1,
+            bottom: 0,
+        },
+    )
+}
+
+fn render_usage_chart_body(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &mut AppState,
+    panel: &UsagePanel,
+    input: UsageChartInput<'_>,
+    reserved_rows: u16,
 ) {
     // Note: We draw bars manually to control label placement and padding.
     let (accent_color, accent_bright_color) = state.harness_colors(panel.harness);
@@ -5191,16 +5235,13 @@ fn render_usage_chart(
         ChartRange::Week => "Usage by ISO week",
         ChartRange::Month => "Usage by month",
     };
-    // Inner area: account for borders and provide padding (top padding = 1 line).
-    let inner = inset_with_border_and_padding(
-        area,
-        Padding {
-            left: 2,
-            right: 2,
-            top: 1,
-            bottom: 0,
-        },
-    );
+    // Inner area: account for borders and provide padding (top padding = 1 line);
+    // the rows kept for the MODELS line are not part of it.
+    let inner = chart_inner_area(area);
+    let inner = Rect {
+        height: inner.height.saturating_sub(reserved_rows),
+        ..inner
+    };
 
     if let Some(pending) = panel
         .snapshot
@@ -11116,6 +11157,45 @@ mod tests {
     }
 
     #[test]
+    fn the_models_line_is_inside_the_chart_and_does_not_scroll_with_it() {
+        let inside = |text: &str, strips: &[usize]| {
+            let lines: Vec<&str> = text.lines().collect();
+            for row in strips {
+                // Between the chart's own borders, and the bottom border is
+                // the next line: it is the last row of the chart.
+                assert!(
+                    lines[*row].starts_with("\u{2502} \u{2502}"),
+                    "{}",
+                    lines[*row]
+                );
+                assert!(lines[row + 1].contains('\u{2514}'), "{}", lines[row + 1]);
+            }
+        };
+        for (view, expected) in [(HarnessView::Combined, 2), (HarnessView::Codex, 1)] {
+            let mut state = all_page_state();
+            state.harness_view = view;
+            let text = render_screen_text(&mut state, 200, 62);
+            let strips = rows_with(&text, "MODELS   ");
+            assert_eq!(strips.len(), expected, "{view:?}\n{text}");
+            inside(&text, &strips);
+
+            // Scrolled back in time, the periods change and the line stays.
+            state.usage_period_offset = 3;
+            let scrolled = render_screen_text(&mut state, 200, 62);
+            assert_ne!(text, scrolled, "{view:?}: the periods scroll");
+            assert_eq!(rows_with(&scrolled, "MODELS   "), strips, "{view:?}");
+            for row in &strips {
+                assert_eq!(
+                    text.lines().nth(*row),
+                    scrolled.lines().nth(*row),
+                    "{view:?}"
+                );
+            }
+            inside(&scrolled, &strips);
+        }
+    }
+
+    #[test]
     fn the_all_page_has_its_pill_and_one_view_per_harness() {
         let mut state = all_page_state();
         let text = render_screen_text(&mut state, 200, 62);
@@ -11389,8 +11469,7 @@ mod tests {
 
         assert_eq!(chunks[0].height, 2);
         assert_eq!(chunks[1].height, 12);
-        assert_eq!(chunks[2].height, 1);
-        assert_eq!(chunks[3].height, 3);
+        assert_eq!(chunks[2].height, 4);
     }
 
     #[test]
