@@ -80,18 +80,24 @@ same layout; differences are noted per module.
   once a minute).
 - `harness.rs` - `Harness` enum (Codex, Claude, Antigravity, Grok) with the
   stable `key()` used in the cache and config. Per-harness behavior is
-  dispatched with `match`, not trait objects. `HarnessPage` groups the
-  harnesses in two pairs (page 1 Codex and Claude, page 2 Antigravity and
-  Grok); every screen shows one page (`AppState::harness_page`, keys `1` /
-  `2` / F3, `set_harness_page`), and the combined view is always the two
-  harnesses of the page, left and right (`HarnessView::next` and `on_page`
-  keep the position when the page changes). A third harness on a page would
-  need a three-way combined layout. APISTAT and LIMITS exist on page 1 only
-  (`page_has_screen`). Switching the page must not move anything on the
-  USAGE screen: the controls line is sized by Codex's reset summary on both
-  pages, and `usage_card_row_heights` takes the taller of a harness and the
-  one in the same position on the other page (tests
-  `the_cards_are_at_the_same_level_on_both_pages`).
+  dispatched with `match`, not trait objects. `HarnessPage` says which
+  harnesses a screen shows: `All` (the main page, the default; key `0`), and
+  the pairs `First` (Codex and Claude) and `Second` (Antigravity and Grok), keys
+  `1` / `2`, F3 steps through them (`AppState::harness_page`,
+  `set_harness_page`, `HarnessPage::slice`). A page's combined view shows its
+  harnesses side by side: a pair as two panels of a six-card row
+  (`render_combined_usage`), `All` as a 2 x 2 grid of three-card rows with a
+  chart each (`render_all_usage`, left column Codex over Claude, right column
+  Antigravity over Grok), and each harness also has its own full layout
+  (`HarnessView`, key `h`: `next` cycles combined and the page's harnesses,
+  `on_page` keeps the harness, or its position in the pair when the other pair
+  is chosen: `Harness::on_page`). APISTAT and LIMITS exist on the pages that
+  have Codex (`page_has_screen`). Switching between the pairs must not move
+  anything on the USAGE screen: the controls line is sized by Codex's reset
+  summary on every page, and `usage_card_row_heights` takes the taller of a
+  harness and the one in the same position on the other pair (tests
+  `the_cards_are_at_the_same_level_on_both_pages`). Tests start on the pair
+  `First` (`AppState::for_tests`), the app on `All`.
 - `providers/<harness>/` - everything specific to one CLI: home resolution,
   log parser and its `ParserState`, session owner resolution, history
   summary/detail parsing (`history.rs`), and (Codex) fork replay baselines. Shared code reaches it through

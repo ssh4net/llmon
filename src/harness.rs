@@ -35,7 +35,23 @@ impl Harness {
         }
     }
 
-    /// The page of the screens this harness is on.
+    /// This harness on `page`: itself when the page has it, else the one in
+    /// the same position of the pair (Codex and Antigravity, Claude and Grok).
+    pub fn on_page(self, page: HarnessPage) -> Harness {
+        if page.contains(self) {
+            return self;
+        }
+        let position = self
+            .page()
+            .slice()
+            .iter()
+            .position(|harness| *harness == self)
+            .unwrap_or(0);
+        let slice = page.slice();
+        slice[position.min(slice.len() - 1)]
+    }
+
+    /// The page of two this harness is on.
     pub fn page(self) -> HarnessPage {
         match self {
             Harness::Codex | Harness::Claude => HarnessPage::First,
@@ -51,48 +67,70 @@ pub const ALL_HARNESSES: [Harness; 4] = [
     Harness::Grok,
 ];
 
-/// The screens show two harnesses at a time, side by side in the combined
-/// view. The first page has Codex and Claude Code, the second the others.
+/// What the screens show. A page of two harnesses puts them side by side in
+/// its combined view (page 1 Codex and Claude, page 2 Antigravity and Grok);
+/// `All` is the main page, with all four in a 2 x 2 combined view (Codex and
+/// Claude on the left, Antigravity and Grok on the right).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum HarnessPage {
     #[default]
+    All,
     First,
     Second,
 }
 
 impl HarnessPage {
-    /// The two harnesses of the page, left and right in the combined view.
-    pub fn harnesses(self) -> [Harness; 2] {
-        match self {
-            HarnessPage::First => [Harness::Codex, Harness::Claude],
-            HarnessPage::Second => [Harness::Antigravity, Harness::Grok],
-        }
-    }
-
-    /// The same two harnesses as a slice, for iteration.
+    /// The harnesses of the page, in display order: the left and right one of
+    /// a pair, or all four.
     pub fn slice(self) -> &'static [Harness] {
         match self {
+            HarnessPage::All => &ALL_HARNESSES,
             HarnessPage::First => &[Harness::Codex, Harness::Claude],
             HarnessPage::Second => &[Harness::Antigravity, Harness::Grok],
         }
     }
 
+    pub fn contains(self, harness: Harness) -> bool {
+        self.slice().contains(&harness)
+    }
+
+    /// The pair of a page of two: left and right in its combined view. `All`
+    /// has no pair; its first two are returned.
+    pub fn harnesses(self) -> [Harness; 2] {
+        let slice = self.slice();
+        [slice[0], slice[1]]
+    }
+
+    /// The other page of two (for the harness in the same position on it).
     pub fn other(self) -> Self {
         match self {
             HarnessPage::First => HarnessPage::Second,
             HarnessPage::Second => HarnessPage::First,
+            HarnessPage::All => HarnessPage::All,
         }
     }
 
-    pub fn number(self) -> u8 {
+    /// The page after this one (F3): ALL, 1, 2, and round again.
+    pub fn next(self) -> Self {
         match self {
-            HarnessPage::First => 1,
-            HarnessPage::Second => 2,
+            HarnessPage::All => HarnessPage::First,
+            HarnessPage::First => HarnessPage::Second,
+            HarnessPage::Second => HarnessPage::All,
+        }
+    }
+
+    /// What the page pill says.
+    pub fn label(self) -> &'static str {
+        match self {
+            HarnessPage::All => "ALL",
+            HarnessPage::First => "1",
+            HarnessPage::Second => "2",
         }
     }
 
     pub fn store_value(self) -> &'static str {
         match self {
+            HarnessPage::All => "all",
             HarnessPage::First => "1",
             HarnessPage::Second => "2",
         }
@@ -100,6 +138,7 @@ impl HarnessPage {
 
     pub fn from_store(value: &str) -> Option<Self> {
         match value {
+            "all" => Some(HarnessPage::All),
             "1" => Some(HarnessPage::First),
             "2" => Some(HarnessPage::Second),
             _ => None,

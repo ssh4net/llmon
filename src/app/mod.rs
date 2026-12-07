@@ -393,27 +393,27 @@ impl HarnessView {
         }
     }
 
-    /// The next view of a page: combined, its first harness, its second.
+    /// The next view of a page: combined, then each of its harnesses.
     pub(crate) fn next(self, page: HarnessPage) -> Self {
-        let [left, right] = page.harnesses();
-        match self.harness() {
-            None => Self::single(left),
-            Some(harness) if harness == left => Self::single(right),
-            Some(_) => Self::Combined,
+        let list = page.slice();
+        match self
+            .harness()
+            .and_then(|harness| list.iter().position(|candidate| *candidate == harness))
+        {
+            None if self.harness().is_none() => Self::single(list[0]),
+            None => Self::single(list[0]),
+            Some(position) => list
+                .get(position + 1)
+                .map_or(Self::Combined, |next| Self::single(*next)),
         }
     }
 
     /// The same view on another page: the harness in the same position.
     pub(crate) fn on_page(self, page: HarnessPage) -> Self {
-        let Some(harness) = self.harness() else {
-            return Self::Combined;
-        };
-        if harness.page() == page {
-            return self;
+        match self.harness() {
+            None => Self::Combined,
+            Some(harness) => Self::single(harness.on_page(page)),
         }
-        let from = harness.page().harnesses();
-        let to = page.harnesses();
-        Self::single(if harness == from[0] { to[0] } else { to[1] })
     }
 
     fn store_value(self) -> &'static str {
@@ -706,9 +706,9 @@ fn next_active_screen(screen: ActiveScreen) -> ActiveScreen {
 }
 
 /// Whether a page has the screen: APISTAT and LIMITS are Codex account
-/// screens, so only the first page.
+/// screens, so every page that has Codex.
 fn page_has_screen(page: HarnessPage, screen: ActiveScreen) -> bool {
-    page == HarnessPage::First
+    page.contains(Harness::Codex)
         || !matches!(screen, ActiveScreen::ApiStat | ActiveScreen::LimitResets)
 }
 
@@ -2515,11 +2515,15 @@ fn handle_input_event(
                 state.active_screen = next_screen_on_page(state.active_screen, state.harness_page);
                 return Ok(InputOutcome::Continue(true));
             }
-            (KeyCode::Char('1'), _) | (KeyCode::Char('2'), _) | (KeyCode::F(3), _) => {
+            (KeyCode::Char('0'), _)
+            | (KeyCode::Char('1'), _)
+            | (KeyCode::Char('2'), _)
+            | (KeyCode::F(3), _) => {
                 let page = match key.code {
+                    KeyCode::Char('0') => HarnessPage::All,
                     KeyCode::Char('1') => HarnessPage::First,
                     KeyCode::Char('2') => HarnessPage::Second,
-                    _ => state.harness_page.other(),
+                    _ => state.harness_page.next(),
                 };
                 return Ok(InputOutcome::Continue(state.set_harness_page(page)));
             }
@@ -3066,12 +3070,12 @@ fn handle_usage_command(
             if state.harness_view != HarnessView::Combined {
                 return false;
             }
-            let [left, right] = state.harness_page.harnesses();
-            state.usage_focus = if state.usage_focus == left {
-                right
-            } else {
-                left
-            };
+            let list = state.harness_page.slice();
+            let position = list
+                .iter()
+                .position(|harness| *harness == state.usage_focus)
+                .map_or(0, |position| (position + 1) % list.len());
+            state.usage_focus = list[position];
             true
         }
         UsageCommand::RefreshAll => {
@@ -3769,15 +3773,7 @@ fn load_persisted_ui_state_with_history_depth(
         .and_then(Harness::from_key)
     {
         // A chart of the other page is moved to the same position here.
-        let from = harness.page().harnesses();
-        let to = state.harness_page.harnesses();
-        state.usage_focus = if harness.page() == state.harness_page {
-            harness
-        } else if harness == from[0] {
-            to[0]
-        } else {
-            to[1]
-        };
+        state.usage_focus = harness.on_page(state.harness_page);
     }
     if let Some(range) = store
         .global
@@ -4110,7 +4106,9 @@ impl AppState {
             mouse_position: None,
             ui_hit_targets: Vec::new(),
             harness_view: defaults.harness_view,
-            harness_page: defaults.harness_page,
+            // The app starts on the ALL page; most layout tests are about the
+            // pair of Codex and Claude.
+            harness_page: HarnessPage::First,
             sync: None,
             machine_scope: defaults.machine_scope,
             usage_focus: defaults.usage_focus,
@@ -4177,7 +4175,7 @@ impl AppState {
                 | ActiveScreen::Activity
                 | ActiveScreen::Read
         ) {
-            return self.harness_page.harnesses()[0];
+            return self.harness_page.slice()[0];
         }
         match self.harness_view.harness() {
             None => self.usage_focus,
@@ -4208,13 +4206,7 @@ impl AppState {
         if !page_has_screen(page, self.active_screen) {
             self.active_screen = ActiveScreen::Usage;
         }
-        let [left, right] = page.harnesses();
-        let from = self.usage_focus.page().harnesses();
-        self.usage_focus = if self.usage_focus == from[0] {
-            left
-        } else {
-            right
-        };
+        self.usage_focus = self.usage_focus.on_page(page);
         true
     }
 
@@ -4724,6 +4716,73 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(llmon_home);
+    }
+
+    #[test]
+    fn the_all_page_cycles_through_every_harness_and_is_the_default() {
+        let all = HarnessPage::All;
+        // Combined, then each of the four, and round again.
+        let mut view = HarnessView::Combined;
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            view = view.next(all);
+            seen.push(view);
+        }
+        assert_eq!(
+            seen,
+            vec![
+                HarnessView::Codex,
+                HarnessView::Claude,
+                HarnessView::Antigravity,
+                HarnessView::Grok,
+                HarnessView::Combined,
+            ]
+        );
+        // A view of a harness stays itself on the ALL page, and moves to the
+        // same position when a page of two is chosen.
+        assert_eq!(HarnessView::Grok.on_page(all), HarnessView::Grok);
+        assert_eq!(
+            HarnessView::Grok.on_page(HarnessPage::First),
+            HarnessView::Claude
+        );
+        assert_eq!(
+            HarnessView::Codex.on_page(HarnessPage::Second),
+            HarnessView::Antigravity
+        );
+        assert_eq!(Harness::Antigravity.on_page(all), Harness::Antigravity);
+        // F3 goes ALL, 1, 2, and round again; the pages are stored by name.
+        assert_eq!(HarnessPage::All.next(), HarnessPage::First);
+        assert_eq!(HarnessPage::First.next(), HarnessPage::Second);
+        assert_eq!(HarnessPage::Second.next(), HarnessPage::All);
+        for page in [HarnessPage::All, HarnessPage::First, HarnessPage::Second] {
+            assert_eq!(HarnessPage::from_store(page.store_value()), Some(page));
+        }
+
+        // The app starts on the ALL page, and remembers another one.
+        let persisted = PersistedUiState::default_for_workspace(None);
+        assert_eq!(persisted.harness_page, HarnessPage::All);
+        let llmon_home = make_temp_dir("all-page");
+        let mut persisted = persisted;
+        persisted.harness_page = HarnessPage::Second;
+        save_persisted_ui_state(&llmon_home, &persisted).expect("save");
+        let loaded = load_persisted_ui_state(&llmon_home, None).expect("load");
+        assert_eq!(loaded.harness_page, HarnessPage::Second);
+        let _ = std::fs::remove_dir_all(llmon_home);
+
+        // The selected chart cycles through all four with `x`, and keeps its
+        // harness when the ALL page is chosen.
+        let mut state = AppState::for_tests();
+        state.set_harness_page(all);
+        state.usage_focus = Harness::Claude;
+        assert!(state.set_harness_page(HarnessPage::Second));
+        assert_eq!(state.usage_focus, Harness::Grok);
+        assert!(state.set_harness_page(all));
+        assert_eq!(state.usage_focus, Harness::Grok);
+        assert!(page_has_screen(all, ActiveScreen::ApiStat));
+        assert!(!page_has_screen(
+            HarnessPage::Second,
+            ActiveScreen::LimitResets
+        ));
     }
 
     #[test]

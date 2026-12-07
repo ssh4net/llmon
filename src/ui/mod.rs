@@ -297,6 +297,11 @@ pub fn render(frame: &mut Frame<'_>, state: &mut AppState) {
                     0
                 }
             };
+            // The harness pills are wider than the room the header keeps for
+            // them when a page has more of them (the ALL page has five).
+            let pills_extra = pills_extra.saturating_add(
+                harness_pills_width(state).saturating_sub(crate::read::tui::HISTORY_PILLS_WIDTH),
+            );
             state.read_browser.set_pills_extra(pills_extra);
             // Project totals come from this machine's snapshots of the
             // harnesses shown.
@@ -381,7 +386,7 @@ fn navigation_title(
         1,
     );
     // APISTAT and LIMITS are Codex account screens: only on the first page.
-    let account_screens = page == HarnessPage::First;
+    let account_screens = page.contains(Harness::Codex);
     let mut segments = vec![
         (" ", None),
         (
@@ -488,33 +493,7 @@ fn render_harness_pills(
     y: u16,
     right: u16,
 ) -> u16 {
-    let [left_harness, right_harness] = state.harness_page.harnesses();
-    let mut pills: Vec<(String, bool, Option<UiClickAction>)> = Vec::new();
-    for page in [HarnessPage::First, HarnessPage::Second] {
-        pills.push((
-            page.number().to_string(),
-            state.harness_page == page,
-            Some(UiClickAction::SetHarnessPage(page)),
-        ));
-    }
-    pills.push((String::new(), false, None));
-    for (label, view) in [
-        ("COMBINED".to_string(), HarnessView::Combined),
-        (
-            harness_pill_label(left_harness).to_string(),
-            HarnessView::single(left_harness),
-        ),
-        (
-            harness_pill_label(right_harness).to_string(),
-            HarnessView::single(right_harness),
-        ),
-    ] {
-        pills.push((
-            label,
-            state.harness_view == view,
-            Some(UiClickAction::SetHarnessView(view)),
-        ));
-    }
+    let pills = harness_pill_specs(state);
     let mut spans = Vec::with_capacity(pills.len());
     let mut next_x = x;
     for (label, active, action) in pills {
@@ -539,6 +518,46 @@ fn render_harness_pills(
     let area = Rect::new(x, y, right.saturating_sub(x), 1);
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
     next_x
+}
+
+/// The pills of the harness header: the pages, a gap, then COMBINED and one
+/// per harness of the page. The gap has no click action.
+fn harness_pill_specs(state: &AppState) -> Vec<(String, bool, Option<UiClickAction>)> {
+    let mut pills: Vec<(String, bool, Option<UiClickAction>)> = Vec::new();
+    for page in [HarnessPage::All, HarnessPage::First, HarnessPage::Second] {
+        pills.push((
+            page.label().to_string(),
+            state.harness_page == page,
+            Some(UiClickAction::SetHarnessPage(page)),
+        ));
+    }
+    pills.push((String::new(), false, None));
+    pills.push((
+        "COMBINED".to_string(),
+        state.harness_view == HarnessView::Combined,
+        Some(UiClickAction::SetHarnessView(HarnessView::Combined)),
+    ));
+    for harness in state.harness_page.slice() {
+        let view = HarnessView::single(*harness);
+        pills.push((
+            harness_pill_label(*harness).to_string(),
+            state.harness_view == view,
+            Some(UiClickAction::SetHarnessView(view)),
+        ));
+    }
+    pills
+}
+
+/// Columns the harness pills take.
+fn harness_pills_width(state: &AppState) -> u16 {
+    let width: usize = harness_pill_specs(state)
+        .iter()
+        .map(|(label, _, action)| match action {
+            Some(_) => UnicodeWidthStr::width(label.as_str()) + 2,
+            None => 2,
+        })
+        .sum();
+    u16::try_from(width).unwrap_or(u16::MAX)
 }
 
 fn harness_pill_label(harness: Harness) -> &'static str {
@@ -2256,16 +2275,16 @@ fn render_api_daily_chart(
 fn footer_hint(screen: ActiveScreen) -> &'static str {
     match screen {
         ActiveScreen::Usage => {
-            "Usage: Page [1/2/F3], View [h] (combined/left/right), Select [x] (combined), Statistic [tab] (tokens/time/runs), Group [g/w] (day/week/month), Models [d] (today/7d/30d/all), Layout [f] (horizontal/vertical), Zone [z/F6] (local/UTC), Scroll [wheel/arrows/PgUp/PgDn/Home/End], Refresh [r/F5], Switch [s/F2], Help [?], Quit [q]"
+            "Usage: Page [0/1/2/F3], View [h] (combined/left/right), Select [x] (combined), Statistic [tab] (tokens/time/runs), Group [g/w] (day/week/month), Models [d] (today/7d/30d/all), Layout [f] (horizontal/vertical), Zone [z/F6] (local/UTC), Scroll [wheel/arrows/PgUp/PgDn/Home/End], Refresh [r/F5], Switch [s/F2], Help [?], Quit [q]"
         }
         ActiveScreen::Models => {
-            "Models: Page [1/2/F3], View [h] (combined/left/right), Dates [d] (all/7d/30d), Refresh [r/F5], Switch [s/F2], Help [?], Quit [q]"
+            "Models: Page [0/1/2/F3], View [h] (combined/left/right), Dates [d] (all/7d/30d), Refresh [r/F5], Switch [s/F2], Help [?], Quit [q]"
         }
         ActiveScreen::Cost => {
-            "Cost: Page [1/2/F3], View [h] (combined/left/right), Dates [d] (all/7d/30d), Project [up/down/wheel], Refresh [r/F5], Switch [s/F2], Help [?], Quit [q]"
+            "Cost: Page [0/1/2/F3], View [h] (combined/left/right), Dates [d] (all/7d/30d), Project [up/down/wheel], Refresh [r/F5], Switch [s/F2], Help [?], Quit [q]"
         }
         ActiveScreen::Activity => {
-            "Activity: Page [1/2/F3], View [h] (combined/left/right), Statistic [tab] (tokens/time/runs), Projects [+/-], Scroll [wheel/left/right/PgUp/PgDn/Home/End], Refresh [r/F5], Switch [s/F2], Help [?], Quit [q]"
+            "Activity: Page [0/1/2/F3], View [h] (combined/left/right), Statistic [tab] (tokens/time/runs), Projects [+/-], Scroll [wheel/left/right/PgUp/PgDn/Home/End], Refresh [r/F5], Switch [s/F2], Help [?], Quit [q]"
         }
         ActiveScreen::ApiStat => {
             "Codex API stats: View [b] (bars/heat), Group [g] (day/week/month), Layout [f] (vertical/horizontal), Zone: UTC (server), Scroll [wheel/arrows/PgUp/PgDn/Home/End], Refresh [r/F5], Switch [s/F2], Help [?], Quit [q]"
@@ -2364,6 +2383,7 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
 fn render_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
     match usage_view_harness(state.harness_view) {
         Some(harness) => render_single_usage(frame, area, state, harness),
+        None if state.harness_page == HarnessPage::All => render_all_usage(frame, area, state),
         None => render_combined_usage(frame, area, state),
     }
 }
@@ -2451,7 +2471,7 @@ fn render_combined_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState
         area.width,
         reset_button.as_ref().map(LimitResetButtonView::width),
     );
-    let shows_resets = state.harness_page == HarnessPage::First;
+    let shows_resets = state.harness_page.contains(Harness::Codex);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -2543,6 +2563,237 @@ fn render_combined_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState
     render_top_models(frame, left_models, state, &left, false);
     render_top_models(frame, right_models, state, &right, true);
     if let Some(hover) = reset_hover.or(left_hover).or(right_hover) {
+        render_weekly_pace_tooltip(frame, area, hover.mouse, &hover.text);
+    }
+}
+
+/// Cards of a harness on the ALL page: its limits, today, and one more (the
+/// cache hit rate; runs or time for the other metrics), in one row.
+const COMPACT_CARD_INDEXES: [usize; 3] = [0, 1, 4];
+
+/// Height of that row for a panel `width` columns wide.
+fn compact_cards_height(state: &AppState, panel: &UsagePanel, width: u16) -> u16 {
+    let card_width = (width / 3).max(1);
+    let specs = usage_card_specs(state, panel, card_width);
+    COMPACT_CARD_INDEXES
+        .iter()
+        .filter_map(|index| specs.get(*index))
+        .map(|spec| spec.required_height(card_width))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The three cards of a harness on the ALL page, side by side in `area`.
+fn render_compact_usage_cards(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    panel: &UsagePanel,
+) -> Option<WeeklyPaceHover> {
+    let cards = Layout::horizontal([Constraint::Ratio(1, 3); 3]).split(area);
+    let formatter = state.formatter();
+    let hover = render_panel_limits_card(
+        frame,
+        cards[0],
+        state,
+        panel,
+        uses_compact_limit_lines(cards[0].width),
+    );
+    let today_now = match state.usage_zone {
+        UsageZone::Local => Local::now().naive_local(),
+        UsageZone::Utc => Utc::now().naive_utc(),
+    };
+    let today_title = today_card_title(formatter, today_now);
+    let aux_title = match state.metric {
+        UsageMetric::Tokens => "CACHE_HIT_RATE",
+        UsageMetric::Time => "RUNS",
+        UsageMetric::Runs => "TIME",
+    };
+    let snapshot = panel.snapshot.as_deref();
+    if let Some(pending) = snapshot.filter(|snapshot| snapshot.scan_pending_files > 0) {
+        let progress = format!(
+            "{} / {} files",
+            formatter.format_usize(pending.scan_indexed_files),
+            formatter.format_usize(pending.scan_total_files)
+        );
+        for (title, target) in [(today_title.as_str(), cards[1]), (aux_title, cards[2])] {
+            frame.render_widget(
+                card(title, "INDEXING", Some(&progress), Some("Please wait")),
+                target,
+            );
+        }
+        return hover;
+    }
+    let today = snapshot.and_then(|snapshot| snapshot.days_for_zone(state.usage_zone).last());
+    let today_value = today
+        .map(|day| {
+            format!(
+                "{} tokens",
+                format_tokens_overview(day.total_tokens, formatter)
+            )
+        })
+        .unwrap_or_else(|| "--".to_string());
+    let runs = today.map(|day| format!("Runs {}", format_count(day.agent_runs, formatter)));
+    let time = today.map(|day| format!("Time {}", format_duration_words(day.agent_time_ms)));
+    render_today_card(
+        frame,
+        cards[1],
+        state,
+        panel,
+        &today_title,
+        &today_value,
+        Some(runs.as_deref().unwrap_or_default()),
+        Some(time.as_deref().unwrap_or_default()),
+    );
+    // The third card is the one the six-card row has in that place: its text
+    // comes from the same card specs, so every metric is covered.
+    let specs = usage_card_specs(state, panel, cards[2].width);
+    if let Some(spec) = specs.get(COMPACT_CARD_INDEXES[2]) {
+        let captions: Vec<Option<&str>> = spec
+            .lines
+            .iter()
+            .skip(1)
+            .map(|line| Some(line.as_str()))
+            .collect();
+        frame.render_widget(
+            card_with_captions(
+                aux_title,
+                spec.lines.first().map_or("--", String::as_str),
+                &captions,
+            ),
+            cards[2],
+        );
+    }
+    hover
+}
+
+/// The main page: all four harnesses in a 2 x 2 grid, Codex and Claude on the
+/// left, Antigravity and Grok on the right. Each cell is a row of three cards
+/// (limits, today, cache hit rate) over the chart of that harness. The charts
+/// show the same days in the same rows, and one scroll offset drives all four.
+fn render_all_usage(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
+    let [codex, claude, antigravity, grok] = [
+        Harness::Codex,
+        Harness::Claude,
+        Harness::Antigravity,
+        Harness::Grok,
+    ]
+    .map(|harness| labeled_usage_panel(state, harness));
+    let half = area.width / 2;
+    let top_height = compact_cards_height(state, &codex, half).max(compact_cards_height(
+        state,
+        &antigravity,
+        half,
+    ));
+    let bottom_height =
+        compact_cards_height(state, &claude, half).max(compact_cards_height(state, &grok, half));
+    // The controls line is as tall as on the pages of two.
+    let reset_summary = reset_summary_text(state);
+    let reset_button = reset_summary
+        .as_ref()
+        .map(|_| limit_reset_button_view(state));
+    let controls_height = usage_controls_height(
+        reset_summary.as_deref(),
+        area.width,
+        reset_button.as_ref().map(LimitResetButtonView::width),
+    );
+    let chunks = Layout::vertical([
+        Constraint::Length(controls_height),
+        Constraint::Length(top_height),
+        Constraint::Length(bottom_height),
+        // The cards keep their height and the charts take what is left.
+        Constraint::Fill(1),
+    ])
+    .split(area);
+
+    let reset_hover = render_usage_controls(
+        frame,
+        chunks[0],
+        state,
+        reset_summary.as_deref(),
+        reset_button.as_ref(),
+    );
+    let (top_left, top_right) = equal_halves(chunks[1]);
+    let (bottom_left, bottom_right) = equal_halves(chunks[2]);
+    let cells = [
+        (top_left, &codex),
+        (bottom_left, &claude),
+        (top_right, &antigravity),
+        (bottom_right, &grok),
+    ];
+    let mut hover = reset_hover;
+    for (cell, panel) in cells {
+        let cell_hover = render_compact_usage_cards(frame, cell, state, panel);
+        hover = hover.or(cell_hover);
+    }
+    // The selected harness's cards share its chart's outline color, and a
+    // click on a card group selects that harness.
+    for (cell, panel) in cells {
+        if panel.harness == state.usage_focus {
+            color_card_outlines(frame, cell, state.harness_colors(panel.harness).1);
+        }
+        state.ui_hit_targets.push(UiHitTarget {
+            area: cell,
+            action: UiClickAction::SetUsageFocus(panel.harness),
+        });
+    }
+
+    // Charts: two rows, each with a strip of top models under it.
+    let zone = state.usage_zone;
+    let lists: Vec<&[UsageDay]> = [&codex, &claude, &antigravity, &grok]
+        .iter()
+        .map(|panel| {
+            panel
+                .snapshot
+                .as_deref()
+                .map_or(&[][..], |snapshot| snapshot.days_for_zone(zone))
+        })
+        .collect();
+    let periods: Vec<Vec<UsageDay>> = aligned_usage_days_all(&lists)
+        .iter()
+        .map(|days| aggregate_usage_days(days, state.range))
+        .collect();
+    // Both rows are as tall, so the charts show the same number of days; an odd
+    // row is left over at the bottom.
+    let each = chunks[3].height / 2;
+    let rows = Layout::vertical([
+        Constraint::Length(each),
+        Constraint::Length(each),
+        Constraint::Min(0),
+    ])
+    .split(chunks[3]);
+    let focus = state.usage_focus;
+    for (row, left_index, right_index) in [(rows[0], 0, 2), (rows[1], 1, 3)] {
+        let parts = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).split(row);
+        let (left_chart, right_chart) = equal_halves(parts[0]);
+        let (left_models, right_models) = equal_halves(parts[1]);
+        let panels = [&codex, &claude, &antigravity, &grok];
+        for (chart, models, index) in [
+            (left_chart, left_models, left_index),
+            (right_chart, right_models, right_index),
+        ] {
+            let panel = panels[index];
+            render_usage_chart(
+                frame,
+                chart,
+                state,
+                panel,
+                UsageChartInput {
+                    days: &periods[index],
+                    owns_viewport: false,
+                    selected: focus == panel.harness,
+                },
+            );
+            state.ui_hit_targets.push(UiHitTarget {
+                area: chart,
+                action: UiClickAction::SetUsageFocus(panel.harness),
+            });
+            // The theme swatches sit at the end of the last strip.
+            render_top_models(frame, models, state, panel, index == 3);
+        }
+    }
+    state.usage_scroll_area = Some(chunks[3]);
+    if let Some(hover) = hover {
         render_weekly_pace_tooltip(frame, area, hover.mouse, &hover.text);
     }
 }
@@ -2741,17 +2992,25 @@ fn six_card_columns(row: Rect, panel: &UsagePanel) -> [Rect; 6] {
 /// Pads two day lists to the same consecutive date range, so their charts
 /// show the same days in the same rows.
 fn aligned_usage_days(left: &[UsageDay], right: &[UsageDay]) -> (Vec<UsageDay>, Vec<UsageDay>) {
+    let mut both = aligned_usage_days_all(&[left, right]);
+    let right = both.pop().unwrap_or_default();
+    let left = both.pop().unwrap_or_default();
+    (left, right)
+}
+
+/// Pads any number of day lists to the same consecutive date range.
+fn aligned_usage_days_all(lists: &[&[UsageDay]]) -> Vec<Vec<UsageDay>> {
     let parse = |day: &UsageDay| NaiveDate::parse_from_str(&day.day, "%Y-%m-%d").ok();
     let mut first: Option<NaiveDate> = None;
     let mut last: Option<NaiveDate> = None;
-    for day in left.iter().chain(right) {
+    for day in lists.iter().flat_map(|list| list.iter()) {
         if let Some(date) = parse(day) {
             first = Some(first.map_or(date, |current| current.min(date)));
             last = Some(last.map_or(date, |current| current.max(date)));
         }
     }
     let (Some(first), Some(last)) = (first, last) else {
-        return (left.to_vec(), right.to_vec());
+        return lists.iter().map(|list| list.to_vec()).collect();
     };
     let pad = |days: &[UsageDay]| -> Vec<UsageDay> {
         let by_day: BTreeMap<&str, &UsageDay> =
@@ -2780,7 +3039,7 @@ fn aligned_usage_days(left: &[UsageDay], right: &[UsageDay]) -> (Vec<UsageDay>, 
         }
         out
     };
-    (pad(left), pad(right))
+    lists.iter().map(|list| pad(list)).collect()
 }
 
 fn usage_layout(area: Rect, controls_height: u16, cards_height: u16) -> [Rect; 4] {
@@ -10785,6 +11044,165 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A state with usage for all four harnesses, on the ALL page.
+    fn all_page_state() -> AppState {
+        let mut state = AppState::for_tests();
+        state.active_screen = ActiveScreen::Usage;
+        state.codex_usage = Some(Arc::new(synthetic_codex_snapshot(45)));
+        state.claude_usage = Some(Arc::new(synthetic_claude_snapshot(12)));
+        state.antigravity_usage = Some(Arc::new(synthetic_claude_snapshot(8)));
+        state.grok_usage = Some(Arc::new(synthetic_claude_snapshot(9)));
+        state.limits = Some(synthetic_codex_limits());
+        state.claude_limits = Some(synthetic_claude_limits());
+        state.set_harness_page(HarnessPage::All);
+        state
+    }
+
+    fn rows_with(text: &str, needle: &str) -> Vec<usize> {
+        text.lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains(needle))
+            .map(|(row, _)| row)
+            .collect()
+    }
+
+    #[test]
+    fn the_all_page_is_a_two_by_two_grid_of_the_four_harnesses() {
+        let mut state = all_page_state();
+        let text = render_screen_text(&mut state, 200, 62);
+
+        // Cards: Codex and Antigravity on one line, Claude and Grok on the
+        // next, the left one first.
+        let codex = rows_with(&text, "CODEX LIMITS");
+        let antigravity = rows_with(&text, "ANTIGRAVITY LIMITS");
+        let claude = rows_with(&text, "CLAUDE LIMITS");
+        let grok = rows_with(&text, "GROK LIMITS");
+        assert_eq!(codex.len(), 1, "{text}");
+        assert_eq!(codex, antigravity, "{text}");
+        assert_eq!(claude, grok, "{text}");
+        assert!(codex[0] < claude[0], "{text}");
+        let line = text.lines().nth(codex[0]).expect("row");
+        assert!(
+            line.find("CODEX LIMITS") < line.find("ANTIGRAVITY LIMITS"),
+            "{line}"
+        );
+        // Three cards each: limits, today, and the cache hit rate; nothing of
+        // the six-card row is left.
+        assert_eq!(rows_with(&text, "CACHE_HIT_RATE").len(), 2, "{text}");
+        for gone in ["LAST_7_DAYS", "LAST_30_DAYS", "PEAK_DAY"] {
+            assert!(!text.contains(gone), "{gone} on the ALL page\n{text}");
+        }
+        assert_eq!(
+            text.matches("TODAY_").count(),
+            4,
+            "one today card per harness\n{text}"
+        );
+
+        // Charts: the same two rows, under the cards, as tall as each other.
+        let top_charts = rows_with(&text, "CODEX :: Usage by day");
+        let bottom_charts = rows_with(&text, "CLAUDE :: Usage by day");
+        assert_eq!(top_charts, rows_with(&text, "ANTIGRAVITY :: Usage by day"));
+        assert_eq!(bottom_charts, rows_with(&text, "GROK :: Usage by day"));
+        assert!(claude[0] < top_charts[0] && top_charts[0] < bottom_charts[0]);
+        let strips = rows_with(&text, "MODELS   ");
+        assert_eq!(strips.len(), 2, "{text}");
+        assert_eq!(
+            strips[0] - top_charts[0],
+            strips[1] - bottom_charts[0],
+            "the charts are as tall as each other\n{text}"
+        );
+    }
+
+    #[test]
+    fn the_all_page_has_its_pill_and_one_view_per_harness() {
+        let mut state = all_page_state();
+        let text = render_screen_text(&mut state, 200, 62);
+        let header = text.lines().nth(2).expect("header");
+        for label in ["ALL", "COMBINED", "CODEX", "CLAUDE", "ANTIGRAVITY", "GROK"] {
+            assert!(header.contains(label), "{label}: {header}");
+        }
+        for view in [
+            HarnessView::Combined,
+            HarnessView::Codex,
+            HarnessView::Claude,
+            HarnessView::Antigravity,
+            HarnessView::Grok,
+        ] {
+            assert!(
+                state.ui_hit_targets.iter().any(|target| matches!(
+                    target.action,
+                    UiClickAction::SetHarnessView(clicked) if clicked == view
+                )),
+                "{view:?}"
+            );
+        }
+        assert!(state.ui_hit_targets.iter().any(|target| matches!(
+            target.action,
+            UiClickAction::SetHarnessPage(HarnessPage::All)
+        )));
+        // APISTAT and LIMITS are there: Codex is on this page.
+        assert!(text.lines().next().expect("title").contains("APISTAT"));
+        // A click on a harness's cards or chart selects it.
+        for harness in [
+            Harness::Codex,
+            Harness::Claude,
+            Harness::Antigravity,
+            Harness::Grok,
+        ] {
+            assert!(
+                state.ui_hit_targets.iter().any(|target| matches!(
+                    target.action,
+                    UiClickAction::SetUsageFocus(clicked) if clicked == harness
+                )),
+                "{harness:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_screen_names_all_the_harness_pills_of_its_page() {
+        for (page, last) in [
+            (HarnessPage::All, "GROK"),
+            (HarnessPage::First, "CLAUDE"),
+            (HarnessPage::Second, "GROK"),
+        ] {
+            for screen in [
+                ActiveScreen::Usage,
+                ActiveScreen::Models,
+                ActiveScreen::Cost,
+                ActiveScreen::Activity,
+                ActiveScreen::Read,
+            ] {
+                let mut state = all_page_state();
+                state.set_harness_page(page);
+                state.active_screen = screen;
+                // Rendering must not fail, and no pill is cut off (HISTORY
+                // keeps its own room for them).
+                let text = render_screen_text(&mut state, 200, 50);
+                let header = text.lines().nth(2).expect("header");
+                assert!(header.contains(last), "{page:?} {screen:?}: {header}");
+                let first = page.slice()[0];
+                assert!(
+                    header.contains(harness_pill_label(first)),
+                    "{page:?} {screen:?}: {header}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_single_harness_view_on_the_all_page_is_the_single_layout() {
+        let mut state = all_page_state();
+        state.harness_view = HarnessView::Grok;
+        let text = render_screen_text(&mut state, 200, 50);
+        assert!(
+            text.contains("GROK LIMITS") || text.contains("LIMITS"),
+            "{text}"
+        );
+        assert!(text.contains("LAST_7_DAYS"), "the six cards: {text}");
+        assert!(!text.contains("CODEX LIMITS"), "{text}");
     }
 
     #[test]

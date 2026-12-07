@@ -23,7 +23,7 @@ Reference sources: `_handoff/sources/CoMon` (HEAD `c24855d`, comon 0.5.8) and
 | D10 | Copilot | Needs a machine with Copilot CLI to capture fixtures | open |
 | D11 | Retention | How long to keep usage history; until decided, forever (each archived row records when its log disappeared) | open |
 | D12 | Several machines | Distributed mode: llmon instances exchange usage, projects, and sessions through a shared folder; opt-in (off unless `sync.dir` or `--sync-dir`); see section 10 | decided |
-| D13 | Pages | Each page of screens shows two harnesses side by side: page 1 Codex and Claude, page 2 Antigravity and Grok. Keys `1` / `2` / F3. Gemini CLI is left out for now (it is API-only); a third harness on a page needs a three-way combined view | decided |
+| D13 | Pages | ALL is the main page: all four harnesses in a 2 x 2 grid (Codex over Claude on the left, Antigravity over Grok on the right; three cards and a chart each). Pages 1 (Codex, Claude) and 2 (Antigravity, Grok) show a pair side by side, and every page has a full layout per harness (`h`). Keys `0` / `1` / `2` / F3. Gemini CLI is left out for now (it is API-only) | decided |
 | D14 | Limits of Antigravity and Grok | Antigravity: only from its documented `statusLine` hook (`llmon agy-statusline`), never by calling Google, reading its token, or running `agy` on a timer (terms section 6). Grok: no source exists; a budget set in `config.json` is the only option | decided |
 
 Why D1: ClaudeMon is CoMon 0.5.5 renamed. CoMon added only 2 commits since

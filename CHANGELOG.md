@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.25
+
+- A main page with all four tools: ALL. Its combined view is a 2 x 2 grid,
+  Codex over Claude on the left and Antigravity over Grok on the right. Each
+  cell is a row of three cards (LIMITS, TODAY, CACHE_HIT_RATE; the 7-day,
+  30-day, and peak-day cards are left out) with a chart of that tool under it
+  and its top models, and the four charts show the same days in the same rows
+  and scroll together. Click a cell or press `x` to select a tool (its theme is
+  the one `c` edits). The pills in the header are now `ALL 1 2`, then COMBINED
+  and the tools of the page; `h` cycles the combined view and each tool's own
+  full layout, MODELS, COST, ACTIVITY, and HISTORY show the four tools too, and
+  APISTAT and LIMITS are on every page that has Codex. Keys: `0` ALL, `1` and
+  `2` the pages of two (Codex and Claude, Antigravity and Grok), F3 steps
+  through them. The app starts on ALL (a saved page is kept).
+- The HISTORY header reserved too little room for the harness pills since 0.5.18
+  (the page pills were cut off); it now reserves what they need.
+
 ## 0.5.24
 
 - The Antigravity LIMITS card shows the quota from `llmon agy-statusline`

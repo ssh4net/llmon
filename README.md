@@ -29,15 +29,18 @@ generated tokens. Bar lengths and summary-card totals use input plus output.
   - Debian/Ubuntu: `sudo apt install musl-tools`
   - Required tool for x86_64 musl builds: `x86_64-linux-musl-gcc`
 
-**Pages.** The screens come in two pages of two tools each: page 1 has Codex
-and Claude Code, page 2 has Antigravity and Grok. Keys `1` and `2` (or F3, or
-the pills next to the title) switch the page. Each page has the same USAGE,
-MODELS, COST, ACTIVITY, and HISTORY screens and its own COMBINED / left /
-right view switch; APISTAT and LIMITS (Codex account screens) are on page 1
-only. The tools are found by their folders (`~/.gemini/antigravity-cli`,
-`~/.grok`). Grok and Antigravity usage and models are read (cost for Grok
-only: Antigravity has no prices yet); their HISTORY comes in a later version,
-and Grok has no limits llmon can read.
+**Pages.** The screens come in three pages. ALL (key `0`, the main page)
+shows the four tools in a 2 x 2 grid: Codex over Claude on the left and
+Antigravity over Grok on the right, each with three cards (limits, today, cache
+hit rate) over its chart. Page 1 (key `1`) is Codex and Claude side by side
+with the full row of six cards, and page 2 (key `2`) is Antigravity and Grok;
+F3 steps through the pages. On every page `h` switches between the combined
+view and the full layout of each tool, and the USAGE, MODELS, COST, ACTIVITY, and
+HISTORY screens follow it (APISTAT and LIMITS, the Codex account screens, are
+on the pages that have Codex). The tools are found by their folders
+(`~/.gemini/antigravity-cli`, `~/.grok`). Grok and Antigravity usage and
+models are read (cost for Grok only: Antigravity has no prices yet); their
+HISTORY comes in a later version, and Grok has no limits llmon can read.
 The Antigravity quota comes from `agy` itself: set `statusLine` in
 `~/.gemini/antigravity-cli/settings.json` to
 `{"type": "command", "command": "llmon agy-statusline"}` (add
