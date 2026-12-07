@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.27
+
+- USAGE: the color swatches (the chart fill toggle `#` and one swatch per
+  theme) moved from the end of the MODELS line to a row of their own at the
+  top left, directly under the controls line (VIEW, GRAPH, ZONE, STYLE, ...),
+  with a COLOR label that starts under the W of WORKSPACE. They work as before:
+  a click sets the theme of the selected tool. The controls area is one row
+  taller on USAGE, and APISTAT keeps that row empty so the cards of the two
+  screens stay at the same level.
+
 ## 0.5.26
 
 - USAGE: the MODELS line (the range switch and the top models) is now the last
