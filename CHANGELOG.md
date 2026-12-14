@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.29
+
+- COST: the Codex price table follows the credit rate card of 2026-12-14
+  (learn.chatgpt.com/docs/pricing, "Credits per 1M tokens", at $0.04 a credit
+  as before). Added `gpt-6.3-astra` and `gpt-6.2-astra` ($8 / $0.40 / $40 per
+  1M tokens for uncached input, cached input, and output), `gpt-6.2-sol` ($2 /
+  $0.10 / $10), and `gpt-6.1-terra` ($1 / $0.05 / $5): they were unpriced, and
+  in a recent Codex log they were about three quarters of the tokens. Updated
+  `gpt-5.6-sol` and `gpt-daybreak-blue` (the card's Daybreak Blue uses the
+  GPT-5.6 Sol rates) from $4 / $0.40 / $20 to $5 / $0.50 / $30: the promotion
+  of purchased credits ended in November. The other rows already matched the
+  card. Fast and Ultrafast requests are charged at 2x to 8x of these rates on
+  the card; the logs do not say which tier a request used, so they stay at the
+  standard rate. A test checks every row against the card.
+- No change was needed for the token counts or the limits: the token events of
+  Codex 0.177 still add up (`total_tokens` is input plus output, the new
+  `cache_write_input_tokens` is always 0), and the limits come from the app
+  server's `account/rateLimits/read`, read by field name.
+
 ## 0.5.28
 
 - USAGE: the color swatches are at the top right, aligned to the right end of

@@ -11,11 +11,13 @@
 //!   Subscription usage is not billed per token, so this is an
 //!   API-equivalent cost.
 //! - Codex: OpenAI API prices (developers.openai.com pricing page). The
-//!   Codex credit rate card lists the same rates in credits at
-//!   `CODEX_USD_PER_CREDIT`. OpenAI does not bill cache writes; `input` is
-//!   the uncached part of the prompt and `cache_read` the cached part. The
-//!   standard (short-context) rates are used; long-context and priority
-//!   requests cost more and cannot be told apart in the logs.
+//!   Codex credit rate card (learn.chatgpt.com/docs/pricing, "Credits per 1M
+//!   tokens") lists the same rates in credits at `CODEX_USD_PER_CREDIT`.
+//!   OpenAI does not bill cache writes; `input` is the uncached part of the
+//!   prompt and `cache_read` the cached part. The standard rates are used;
+//!   long-context, priority, and Fast or Ultrafast requests (the card lists
+//!   2x to 8x multipliers for them) cost more and cannot be told apart in
+//!   the logs.
 
 use crate::harness::Harness;
 use crate::usage::TokenBreakdown;
@@ -25,7 +27,7 @@ use std::collections::BTreeMap;
 /// Date the built-in Claude table was checked against the official page.
 pub const CLAUDE_PRICES_UPDATED: &str = "2026-10-05";
 /// Date the built-in Codex table was checked against the official pages.
-pub const CODEX_PRICES_UPDATED: &str = "2026-10-05";
+pub const CODEX_PRICES_UPDATED: &str = "2026-12-14";
 /// Date the built-in Grok table was fitted to the costs Grok recorded.
 pub const GROK_PRICES_UPDATED: &str = "2026-11-15";
 /// USD value of one Codex credit: the credit rate card is the API price
@@ -302,14 +304,25 @@ fn claude_prices() -> Vec<(&'static str, ModelPrice)> {
     ]
 }
 
-/// OpenAI API prices (input, cached input, output).
+/// OpenAI API prices (input, cached input, output): the Codex credit rate card
+/// times `CODEX_USD_PER_CREDIT`, as read on 2026-12-14.
 fn codex_prices() -> Vec<(&'static str, ModelPrice)> {
     vec![
+        // 200 / 10 / 1,000 credits.
+        ("gpt-6.3-astra", ModelPrice::openai(8.0, 0.40, 40.0)),
+        ("gpt-6.2-astra", ModelPrice::openai(8.0, 0.40, 40.0)),
+        // 250 / 25 / 1,250 credits.
         ("gpt-6-astra", ModelPrice::openai(10.0, 1.0, 50.0)),
+        // 50 / 2.5 / 250 credits.
+        ("gpt-6.2-sol", ModelPrice::openai(2.0, 0.10, 10.0)),
         ("gpt-6.1-sol", ModelPrice::openai(2.0, 0.10, 10.0)),
+        // 25 / 1.25 / 125 credits.
+        ("gpt-6.1-terra", ModelPrice::openai(1.0, 0.05, 5.0)),
         ("gpt-6-sol", ModelPrice::openai(2.0, 0.20, 10.0)),
         ("gpt-6-luna", ModelPrice::openai(0.10, 0.01, 0.50)),
-        ("gpt-5.6-sol", ModelPrice::openai(4.0, 0.40, 20.0)),
+        // 125 / 12.5 / 750 credits (the promotion of purchased credits ended
+        // in November 2026).
+        ("gpt-5.6-sol", ModelPrice::openai(5.0, 0.50, 30.0)),
         ("gpt-5.6-terra", ModelPrice::openai(2.0, 0.20, 12.0)),
         ("gpt-5.6-luna", ModelPrice::openai(0.20, 0.02, 1.20)),
         ("gpt-5.5", ModelPrice::openai(5.0, 0.50, 30.0)),
@@ -320,9 +333,10 @@ fn codex_prices() -> Vec<(&'static str, ModelPrice)> {
         ("gpt-5.1", ModelPrice::openai(1.25, 0.125, 10.0)),
         ("gpt-5", ModelPrice::openai(1.25, 0.125, 10.0)),
         ("gpt-5-mini", ModelPrice::openai(0.25, 0.025, 2.0)),
-        // "Daybreak Blue" on the Codex credit rate card (100 / 10 / 500
-        // credits); Codex logs it as gpt-daybreak-blue-latest.
-        ("gpt-daybreak-blue", ModelPrice::openai(4.0, 0.40, 20.0)),
+        // "Daybreak Blue" on the Codex credit rate card, at the GPT-5.6 Sol
+        // rates (125 / 12.5 / 750 credits); Codex logs it as
+        // gpt-daybreak-blue-latest.
+        ("gpt-daybreak-blue", ModelPrice::openai(5.0, 0.50, 30.0)),
     ]
 }
 
@@ -437,6 +451,56 @@ mod tests {
         assert!(close(price.input / CODEX_USD_PER_CREDIT, 125.0));
         assert!(close(price.cache_read / CODEX_USD_PER_CREDIT, 12.5));
         assert!(close(price.output / CODEX_USD_PER_CREDIT, 750.0));
+    }
+
+    #[test]
+    fn codex_prices_follow_the_credit_rate_card_of_2026_12_14() {
+        let table = PriceTable::built_in(Harness::Codex);
+        assert_eq!(table.updated, "2026-12-14");
+        // Credits per 1M tokens: input, cached input, output.
+        let card = [
+            ("gpt-6.3-astra", 200.0, 10.0, 1000.0),
+            ("gpt-6.2-astra", 200.0, 10.0, 1000.0),
+            ("gpt-6-astra", 250.0, 25.0, 1250.0),
+            ("gpt-6.2-sol", 50.0, 2.5, 250.0),
+            ("gpt-6.1-sol", 50.0, 2.5, 250.0),
+            ("gpt-6.1-terra", 25.0, 1.25, 125.0),
+            ("gpt-6-sol", 50.0, 5.0, 250.0),
+            ("gpt-6-luna", 2.5, 0.25, 12.5),
+            ("gpt-5.6-sol", 125.0, 12.5, 750.0),
+            ("gpt-5.6-terra", 50.0, 5.0, 300.0),
+            ("gpt-5.6-luna", 5.0, 0.5, 30.0),
+            ("gpt-daybreak-blue", 125.0, 12.5, 750.0),
+        ];
+        for (model, input, cached, output) in card {
+            let found = table.price_for(model).expect(model);
+            assert!(!found.by_family, "{model} has its own row");
+            let price = found.price;
+            assert!(close(price.input / CODEX_USD_PER_CREDIT, input), "{model}");
+            assert!(
+                close(price.cache_read / CODEX_USD_PER_CREDIT, cached),
+                "{model}"
+            );
+            assert!(
+                close(price.output / CODEX_USD_PER_CREDIT, output),
+                "{model}"
+            );
+            // Codex credit billing has no cache-write charge.
+            assert!(close(price.cache_write_5m, 0.0), "{model}");
+        }
+        // The page prints these in dollars too: $8 / $0.40 / $40 and $2 / $0.10 / $10.
+        let astra = table.price_for("gpt-6.3-astra").expect("astra").price;
+        assert!(
+            close(astra.input, 8.0) && close(astra.cache_read, 0.40) && close(astra.output, 40.0)
+        );
+        let sol = table.price_for("gpt-6.2-sol").expect("sol").price;
+        assert!(close(sol.input, 2.0) && close(sol.cache_read, 0.10) && close(sol.output, 10.0));
+        // Dated or suffixed ids of a priced model use its row; a newer model
+        // that is not on the card is left unpriced, not guessed.
+        let blue = table.price_for("gpt-daybreak-blue-latest").expect("blue");
+        assert_eq!((blue.id, blue.by_family), ("gpt-daybreak-blue", true));
+        assert!(table.price_for("gpt-6.4-sol").is_none());
+        assert!(table.price_for("gpt-6.3-sol").is_none());
     }
 
     #[test]
