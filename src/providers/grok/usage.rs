@@ -321,6 +321,20 @@ pub(crate) fn parse_file_summary(
     })
 }
 
+/// The tokens of one session log, the way the USAGE screen counts them (a
+/// subagent's usage taken off its parent's turns).
+pub(crate) fn session_tokens(path: &Path) -> Option<TokenBreakdown> {
+    let summary = parse_file_summary(path, 512 * 1024, None, None).ok()?;
+    let mut total = TokenBreakdown::default();
+    // The days are kept once per zone: one zone is the whole.
+    for (key, day) in &summary.daily {
+        if key.starts_with("U:") {
+            total.add(day.tokens);
+        }
+    }
+    (total.total() > 0).then_some(total)
+}
+
 /// The agent time of a turn: the time its requests spent in the API.
 fn add_agent_ms(daily: &mut HashMap<String, DailyTotals>, timestamp_ms: i64, delta_ms: i64) {
     if delta_ms <= 0 {

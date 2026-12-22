@@ -87,7 +87,6 @@ impl<'a> Message<'a> {
     }
 
     /// Whether the field is present at all.
-    #[cfg(test)]
     pub(super) fn has(&self, number: u32) -> bool {
         self.first(number).is_some()
     }

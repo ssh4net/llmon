@@ -286,13 +286,15 @@ where
         let cached = cached_evidence.get(&cache_key);
         let exact =
             cached.is_some_and(|item| item.file_size == size && item.file_mtime_ms == mtime_ms);
-        let parse_bytes = if exact {
-            0
-        } else if let Some(cached) = cached.filter(|item| size > item.file_size) {
-            size.saturating_sub(cached.file_size)
-        } else {
-            size
-        };
+        let parse_bytes =
+            if exact || matches!(session.harness, Harness::Antigravity | Harness::Grok) {
+                // Nothing is read for these: they use none of the pass's bytes.
+                0
+            } else if let Some(cached) = cached.filter(|item| size > item.file_size) {
+                size.saturating_sub(cached.file_size)
+            } else {
+                size
+            };
         let within_budget = parse_bytes == 0
             || bytes_scheduled == 0
             || bytes_scheduled.saturating_add(parse_bytes) <= EVIDENCE_PASS_BYTES;
@@ -697,6 +699,11 @@ fn extract_structured_evidence_from_cancellable(
     offset: u64,
     cancelled: Option<&AtomicBool>,
 ) -> Result<Vec<PathEvidence>> {
+    // No structured tool calls are read for these yet, and an Antigravity
+    // conversation is a database, not text lines: do not read it at all.
+    if matches!(harness, Harness::Antigravity | Harness::Grok) {
+        return Ok(Vec::new());
+    }
     let meta = std::fs::symlink_metadata(path)
         .with_context(|| format!("Unable to inspect {}", path.display()))?;
     if meta.file_type().is_symlink() || !meta.file_type().is_file() {
@@ -721,7 +728,6 @@ fn extract_structured_evidence_from_cancellable(
         match harness {
             Harness::Codex => codex_tool_call_evidence(&value, &mut evidence),
             Harness::Claude => claude_tool_call_evidence(&value, &mut evidence),
-            // No structured tool calls are read for these yet.
             Harness::Antigravity | Harness::Grok => {}
         }
         if evidence.len() >= MAX_RELATED_PROJECTS_PER_SESSION.saturating_mul(8) {

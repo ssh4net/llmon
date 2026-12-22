@@ -179,6 +179,18 @@ older than its `max_age_days`, so keep an archive of aggregates (llmon's
   No list price exists on disk.
 - Limits: none. Grok has no usage or limits command, and the status-line JSON
   has no rate limits.
+- HISTORY: `summary.json` has `info.id` and `info.cwd`, `generated_title`
+  (equal to `session_summary`), `created_at` (RFC 3339, nanoseconds),
+  `current_model_id`, `agent_name`, and, when the folder is a repository,
+  `head_branch`, `head_commit`, and `git_remotes`. `chat_history.jsonl` is one
+  object per message with a `type`: `user` (`content` is a list of parts;
+  Grok's own context has a `synthetic_reason`: `system_reminder`,
+  `compaction_meta`; the person's turns have `prompt_index`), `assistant`
+  (`content`, `tool_calls[]` with `id`, `name`, `arguments`, `model_id`),
+  `tool_result`, `reasoning` (`encrypted_content`), and `system`. A parent
+  lists its subagents as the directories of `subagents/<child id>/` (each with
+  a `meta.json`); a child is a full session in the same group directory, so
+  llmon attaches it to the session at the top of the chain.
 - Resume: `grok -r <id>` (`--continue`, `--fork-session`).
 
 # Antigravity data source
@@ -220,6 +232,25 @@ rebuilds the summaries database.
   Steps of type 14 are the user's inputs (runs).
 - Project: `trajectory_metadata_blob` (id `main`) field `7` is the workspace
   (`file:///...`).
+- HISTORY (checked on real conversations of agy 1.5.x, structure only):
+  - `conversation_summaries.db` (next to the `conversations/` folder), table
+    `conversation_summaries`: `title` (generated; empty on sub-agents),
+    `parent_conversation_id` and `nesting_depth` (1 for a sub-agent),
+    `agent_name`, `workspace_uris`, `step_count`. `preview` held the first
+    prompt in older versions and other text since, so it is only a fallback.
+    Without the file, `trajectory_metadata_blob` fields `5` and `6` hold the
+    parent's id (a main conversation's own).
+  - `steps.step_payload` is the whole step: `1` type, `4` status (3 done, 5
+    cleared, 6 canceled, 7 error; a cleared step keeps its text), `5` metadata,
+    then one content field per type. The person's prompt is type 14 with
+    `metadata` field `3` (source) 4 (user, explicit; 5 is the system); its text
+    is `19/2`, or `19/3/1` on a cleared step. Injected context is type 101
+    (`114/1`), never type 14. A reply is type 15 with text at `20/1`, thinking
+    at `20/3`; most type 15 steps only call tools. A tool call is any other
+    step with `metadata` field `4` (`4/2` the tool name); count the steps, not
+    the planner's list, which a cleared step loses. Tool steps can be large
+    (hundreds of KiB): never read their payloads for a count.
+  - Resume: `agy --conversation <id>` (`agy -c` continues the latest).
 - Quota: nothing is stored on disk. Antigravity's additional terms (section 6,
   read 2026-12-06; the page shows no date, and press reports say the section was
   rewritten on Dec 1) forbid using the entitlements or OAuth tokens of

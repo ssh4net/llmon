@@ -158,7 +158,11 @@ same layout; differences are noted per module.
   gain `#[serde(default)]` fields without an archive layout migration.
 - `read/` - the session history screen. `scan.rs` holds the shared catalog
   types and `build_catalog(harness, dir)`, which groups sessions by project and
-  nests Claude subagent transcripts under their parent; record parsing is in
+  nests subagents under the session that started them (`split_by_parent`,
+  with a per-harness way to find the parent: Claude's `subagents/` folder,
+  Grok's `subagents/<child>/` directories, Antigravity's summaries); a session
+  is one `.jsonl` (Codex, Claude), the `updates.jsonl` of a Grok session
+  directory, or an Antigravity `.db` (`is_session_file`); record parsing is in
   `providers/<harness>/history.rs`. The app builds one catalog from every
   harness (`read::build_catalogs` over `Config::history_sources`,
   `merge_catalogs` regroups the sessions by cwd), and the browser filters it

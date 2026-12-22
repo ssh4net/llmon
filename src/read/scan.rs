@@ -4,7 +4,7 @@ use crate::usage::{normalize_project_key, TokenBreakdown};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, Utc};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -102,14 +102,16 @@ pub(crate) fn build_catalog(harness: Harness, sessions_dir: &Path) -> Result<Cat
     }
 
     let mut candidates = Vec::new();
-    collect_session_files(sessions_dir, &mut candidates)?;
+    collect_session_files(harness, sessions_dir, &mut candidates)?;
     candidates.sort();
 
     // Claude Code subagent transcripts are attached to their parent session
     // instead of being listed on their own.
     let (top_level, mut subagents) = match harness {
-        Harness::Codex | Harness::Antigravity | Harness::Grok => (candidates, BTreeMap::new()),
+        Harness::Codex => (candidates, BTreeMap::new()),
         Harness::Claude => claude::history::split_subagent_files(candidates),
+        Harness::Grok => grok::history::split_subagent_files(candidates),
+        Harness::Antigravity => antigravity::history::split_subagent_files(candidates),
     };
 
     let mut grouped: BTreeMap<String, ProjectBuilder> = BTreeMap::new();
@@ -160,6 +162,40 @@ pub(crate) fn build_catalog(harness: Harness, sessions_dir: &Path) -> Result<Cat
         files_scanned,
         files_skipped,
     })
+}
+
+/// Longest chain of subagents followed up to the session that started it.
+const MAX_SUBAGENT_DEPTH: usize = 8;
+
+/// Splits session logs into top-level sessions and sessions started by
+/// another one (subagents), keyed by the id of the session at the top of the
+/// chain. `parent_of` maps a session id to the id of the session that started
+/// it, and `id_of` gives the id of a log.
+pub(crate) fn split_by_parent(
+    candidates: Vec<PathBuf>,
+    parent_of: &HashMap<String, String>,
+    id_of: impl Fn(&Path) -> Option<String>,
+) -> (Vec<PathBuf>, BTreeMap<String, Vec<PathBuf>>) {
+    let root_of = |id: &str| -> Option<String> {
+        let mut current = parent_of.get(id)?;
+        for _ in 0..MAX_SUBAGENT_DEPTH {
+            match parent_of.get(current) {
+                Some(next) => current = next,
+                None => return Some(current.clone()),
+            }
+        }
+        // A chain that does not end (a loop): the session stands alone.
+        None
+    };
+    let mut top_level = Vec::new();
+    let mut subagents: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for path in candidates {
+        match id_of(&path).and_then(|id| root_of(&id)) {
+            Some(root) => subagents.entry(root).or_default().push(path),
+            None => top_level.push(path),
+        }
+    }
+    (top_level, subagents)
 }
 
 /// The catalogs of several harnesses as one: every session is grouped by its
@@ -326,7 +362,22 @@ fn finish_project_builders(grouped: BTreeMap<String, ProjectBuilder>) -> Vec<Pro
     projects
 }
 
-fn collect_session_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+/// Whether a file is the log of one session: a `.jsonl` for Codex and Claude
+/// Code, the `updates.jsonl` of a Grok session (its other logs hold no session
+/// of their own), and the `.db` of an Antigravity conversation.
+fn is_session_file(harness: Harness, path: &Path) -> bool {
+    match harness {
+        Harness::Codex | Harness::Claude => {
+            path.extension().and_then(|ext| ext.to_str()) == Some("jsonl")
+        }
+        Harness::Grok => {
+            path.file_name().and_then(|name| name.to_str()) == Some(grok::usage::USAGE_LOG_NAME)
+        }
+        Harness::Antigravity => path.extension().and_then(|ext| ext.to_str()) == Some("db"),
+    }
+}
+
+fn collect_session_files(harness: Harness, root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = std::fs::read_dir(&dir)
@@ -348,7 +399,7 @@ fn collect_session_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
             if !file_type.is_file() {
                 continue;
             }
-            if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
+            if is_session_file(harness, &path) {
                 out.push(path);
             }
         }

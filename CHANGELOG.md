@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.30
+
+- HISTORY: Antigravity and Grok sessions are listed. They were not: the
+  catalog only read `.jsonl` files, and both readers were stubs, so those
+  projects were missing from HISTORY (their usage was already in ACTIVITY and
+  COST). A Grok session is its directory (title, folder, start, model, and
+  branch from `summary.json`; turns, replies, tool calls, and thinking from
+  `chat_history.jsonl`; tokens from `updates.jsonl`), and an Antigravity
+  session is its conversation file (title and sub-agent links from
+  `conversation_summaries.db`, the model, workspace, and start from the
+  conversation, the person's prompts, replies, thinking, and tool calls from
+  its steps, tokens from the usage scan). Context that the tool injects itself
+  is not listed as a turn. Sub-agents are nested under the session that
+  started them, to any depth (a loop of parents lists each one alone), as for
+  Claude Code. Files are only read; llmon still never starts `grok` or `agy`.
+- HISTORY: the resume command of an Antigravity session is
+  `agy --conversation <id>` (it showed `--resume`, which `agy` does not have).
+- Deep and Full project discovery no longer reads Antigravity conversations
+  line by line (they are databases, and no tool-call evidence is read for
+  Antigravity or Grok yet), and they no longer use up the pass's byte budget.
+
 ## 0.5.29
 
 - COST: the Codex price table follows the credit rate card of 2026-12-14

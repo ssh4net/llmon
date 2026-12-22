@@ -85,7 +85,7 @@ impl CallUsage {
 
 /// The model of a call: by its enum, else by the backend model string with
 /// its variant suffix cut off, else the enum number.
-fn model_name(model: u64, backend: Option<&str>) -> String {
+pub(super) fn model_name(model: u64, backend: Option<&str>) -> String {
     match model {
         1417 => return "gemini-4-argon".to_string(),
         1318 => return "gemini-3.8-flash".to_string(),
@@ -171,7 +171,7 @@ fn read_step(kind: i64, metadata: &[u8]) -> Option<Step> {
 /// one, whose latest rows are not in the main file yet) is opened normally,
 /// read-only; without one the file is opened `immutable`, which reads it
 /// without creating the `-wal` and `-shm` files next to the user's data.
-fn open_read_only(path: &Path) -> Result<Connection> {
+pub(super) fn open_read_only(path: &Path) -> Result<Connection> {
     let mut wal = path.as_os_str().to_owned();
     wal.push("-wal");
     let has_wal = std::fs::metadata(&wal).is_ok_and(|meta| meta.len() > 0);
@@ -218,7 +218,7 @@ fn uri_path(path: &Path) -> String {
 
 /// The workspace of a conversation: `file:///...` at field 7 of its
 /// `trajectory_metadata_blob` row, else the first URI of field 1.
-fn read_workspace(connection: &Connection) -> Option<String> {
+pub(super) fn read_workspace(connection: &Connection) -> Option<String> {
     let blob: Vec<u8> = connection
         .query_row(
             "SELECT data FROM trajectory_metadata_blob WHERE id = 'main'",
@@ -237,7 +237,7 @@ fn read_workspace(connection: &Connection) -> Option<String> {
 
 /// Creation time of the conversation (field `2/1`, seconds), for calls that no
 /// step dates.
-fn read_created_ms(connection: &Connection) -> Option<i64> {
+pub(super) fn read_created_ms(connection: &Connection) -> Option<i64> {
     let blob: Vec<u8> = connection
         .query_row(
             "SELECT data FROM trajectory_metadata_blob WHERE id = 'main'",
@@ -246,6 +246,19 @@ fn read_created_ms(connection: &Connection) -> Option<i64> {
         )
         .ok()?;
     timestamp_ms(&Message::parse(&blob)?.message(2)?)
+}
+
+/// The tokens of one conversation, the way the USAGE screen counts them.
+pub(crate) fn session_tokens(path: &Path) -> Option<TokenBreakdown> {
+    let summary = parse_file_summary(path, 0, None, None).ok()?;
+    let mut total = TokenBreakdown::default();
+    // The days are kept once per zone: one zone is the whole.
+    for (key, day) in &summary.daily {
+        if key.starts_with("U:") {
+            total.add(day.tokens);
+        }
+    }
+    (total.total() > 0).then_some(total)
 }
 
 pub(crate) fn parse_file_summary(

@@ -1756,7 +1756,7 @@ fn render_session_detail(
     let resume = match session.harness {
         Harness::Codex => format!("codex resume {}", session.session_id),
         Harness::Claude => format!("claude --resume {}", session.session_id),
-        Harness::Antigravity => format!("agy --resume {}", session.session_id),
+        Harness::Antigravity => format!("agy --conversation {}", session.session_id),
         Harness::Grok => format!("grok -r {}", session.session_id),
     };
     let resume = match remote {

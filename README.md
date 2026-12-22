@@ -39,8 +39,9 @@ view and the full layout of each tool, and the USAGE, MODELS, COST, ACTIVITY, an
 HISTORY screens follow it (APISTAT and LIMITS, the Codex account screens, are
 on the pages that have Codex). The tools are found by their folders
 (`~/.gemini/antigravity-cli`, `~/.grok`). Grok and Antigravity usage and
-models are read (cost for Grok only: Antigravity has no prices yet); their
-HISTORY comes in a later version, and Grok has no limits llmon can read.
+models are read (cost for Grok only: Antigravity has no prices yet), and so is
+their HISTORY (sessions by project, with sub-agents under the session that
+started them); Grok has no limits llmon can read.
 The Antigravity quota comes from `agy` itself: set `statusLine` in
 `~/.gemini/antigravity-cli/settings.json` to
 `{"type": "command", "command": "llmon agy-statusline"}` (add
@@ -100,7 +101,9 @@ tokens. Cache prices that are left out follow Anthropic's multipliers of
 - **HISTORY**: the sessions of one harness, or of both grouped by project
   (a project used from Codex and Claude Code is one project), each session
   marked with its harness. The session detail shows the resume command of
-  its harness (`codex resume <id>` or `claude --resume <id>`).
+  its harness (`codex resume <id>`, `claude --resume <id>`, `agy --conversation
+  <id>`, or `grok -r <id>`). Sub-agents of Claude Code, Antigravity, and Grok
+  are listed under the session that started them.
 
 APISTAT and LIMITS show Codex App Server data, so they stay Codex only. The
 combined USAGE view needs about 120 columns; on narrower terminals use the
