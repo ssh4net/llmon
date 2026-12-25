@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.31
+
+- HISTORY: every project names the harnesses that worked in it. The project
+  list ends each row with colored tags (`CODEX CLAUDE AGY GROK`, or two
+  letters, `CX CL AG GK`, when the list is narrow), the project detail has a
+  `HARNESSES` line with the number of sessions of each, and the sessions and
+  the RECENT list carry the same tag (they showed the lowercase id, which did
+  not line up: `antigravity` against `grok`). The tags use each harness's
+  color theme, the selected row keeps the highlight's colors, and a view of
+  one harness leaves them out.
+
 ## 0.5.30
 
 - HISTORY: Antigravity and Grok sessions are listed. They were not: the

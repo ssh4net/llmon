@@ -104,6 +104,8 @@ tokens. Cache prices that are left out follow Anthropic's multipliers of
   its harness (`codex resume <id>`, `claude --resume <id>`, `agy --conversation
   <id>`, or `grok -r <id>`). Sub-agents of Claude Code, Antigravity, and Grok
   are listed under the session that started them.
+  Each project row ends with colored tags of the harnesses that worked in it
+  (`CODEX CLAUDE AGY GROK`), and its detail counts the sessions of each.
 
 APISTAT and LIMITS show Codex App Server data, so they stay Codex only. The
 combined USAGE view needs about 120 columns; on narrower terminals use the

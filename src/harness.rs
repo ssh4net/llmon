@@ -19,6 +19,36 @@ impl Harness {
         }
     }
 
+    /// The name on a tag next to a project or a session.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Harness::Codex => "CODEX",
+            Harness::Claude => "CLAUDE",
+            Harness::Antigravity => "AGY",
+            Harness::Grok => "GROK",
+        }
+    }
+
+    /// Two letters, for a list too narrow for `tag`.
+    pub fn short_tag(self) -> &'static str {
+        match self {
+            Harness::Codex => "CX",
+            Harness::Claude => "CL",
+            Harness::Antigravity => "AG",
+            Harness::Grok => "GK",
+        }
+    }
+
+    /// Position in `ALL_HARNESSES`.
+    pub fn index(self) -> usize {
+        match self {
+            Harness::Codex => 0,
+            Harness::Claude => 1,
+            Harness::Antigravity => 2,
+            Harness::Grok => 3,
+        }
+    }
+
     pub fn from_key(key: &str) -> Option<Self> {
         ALL_HARNESSES
             .into_iter()

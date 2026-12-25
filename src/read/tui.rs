@@ -1,4 +1,4 @@
-use crate::harness::Harness;
+use crate::harness::{Harness, ALL_HARNESSES};
 use crate::locale::{DisplayFormatter, DisplayStyle};
 use crate::read::catalog::{
     CatalogProgress, CatalogScanPhase, CatalogSnapshot, ProjectViewMode, SOURCE_NOISY_TREE,
@@ -84,6 +84,8 @@ pub(crate) struct BrowserState {
     local_machine: Option<String>,
     /// Columns the app draws after the title (the machine pills).
     pills_extra: u16,
+    /// The color of each harness's tag, by `Harness::index`: its theme.
+    harness_colors: [Color; ALL_HARNESSES.len()],
 }
 
 impl BrowserState {
@@ -136,6 +138,7 @@ impl BrowserState {
             hide_local: false,
             local_machine: None,
             pills_extra: 0,
+            harness_colors: [Color::Gray; ALL_HARNESSES.len()],
         }
     }
 
@@ -184,6 +187,11 @@ impl BrowserState {
 
     pub(crate) fn set_pills_extra(&mut self, columns: u16) {
         self.pills_extra = columns;
+    }
+
+    /// Sets the tag colors, by `Harness::index`.
+    pub(crate) fn set_harness_colors(&mut self, colors: [Color; ALL_HARNESSES.len()]) {
+        self.harness_colors = colors;
     }
 
     /// Returns whether the filter changed.
@@ -1090,11 +1098,17 @@ fn render_projects_view(
         .split(area);
 
     let project_label_width = usize::from(columns[0].width.saturating_sub(5));
+    // A project names the harnesses that have sessions in it, unless the view
+    // is of one harness and they would all say the same.
+    let show_harnesses = state.harness_filter.is_none();
+    let short_tags = project_label_width < PROJECT_FULL_TAGS_MIN_WIDTH;
+    let selected_project = state.project_state.selected();
     let items = state
         .catalog
         .projects
         .iter()
-        .map(|project| {
+        .enumerate()
+        .map(|(index, project)| {
             let checkbox = if state.project_mode == ProjectViewMode::Full {
                 if state.selected_projects.contains(&project.stable_id) {
                     "[x] "
@@ -1116,11 +1130,37 @@ fn render_projects_view(
             } else {
                 ""
             };
-            let label = project_list_label(project, state.project_mode, project_label_width);
-            ListItem::new(Line::from(format!(
-                "{checkbox}{}{checkout_count}{marker}",
-                label
-            )))
+            let harnesses = if show_harnesses {
+                project_harnesses(project)
+            } else {
+                Vec::new()
+            };
+            let tags_width = harness_tags_width(&harnesses, short_tags);
+            let extras_width = UnicodeWidthStr::width(checkbox)
+                + UnicodeWidthStr::width(checkout_count.as_str())
+                + UnicodeWidthStr::width(marker);
+            // The name gives way to the tags, which stay at the right edge.
+            let label_width = project_label_width
+                .saturating_sub(extras_width)
+                .saturating_sub(if tags_width > 0 { tags_width + 2 } else { 0 })
+                .max(8);
+            let label = project_list_label(project, state.project_mode, label_width);
+            let label = truncate_single_line(&label, label_width);
+            let used = extras_width + UnicodeWidthStr::width(label.as_str());
+            let mut spans = vec![Span::raw(format!(
+                "{checkbox}{label}{checkout_count}{marker}"
+            ))];
+            if tags_width > 0 {
+                // One column is left free after the tags.
+                let gap = project_label_width
+                    .saturating_sub(used + tags_width + 1)
+                    .max(1);
+                spans.push(Span::raw(" ".repeat(gap)));
+                // The selected row keeps the highlight's colors.
+                let colors = (selected_project != Some(index)).then_some(&state.harness_colors);
+                spans.extend(harness_tag_spans(&harnesses, short_tags, colors));
+            }
+            ListItem::new(Line::from(spans))
         })
         .collect::<Vec<_>>();
 
@@ -1149,6 +1189,7 @@ fn render_projects_view(
         usage_error,
         state.local_machine.as_deref(),
         formatter,
+        show_harnesses.then_some(&state.harness_colors),
     );
     frame.render_widget(
         Paragraph::new(detail_text)
@@ -1165,6 +1206,61 @@ fn render_projects_view(
         project_list_area: columns[0],
         session_list_area: Rect::default(),
     }
+}
+
+/// Width of the project list from which the harness tags are written in full
+/// (`CODEX CLAUDE AGY GROK`); narrower lists use two letters.
+const PROJECT_FULL_TAGS_MIN_WIDTH: usize = 60;
+
+/// The harnesses that have a session in the project, in a fixed order.
+fn project_harnesses(project: &ProjectRecord) -> Vec<Harness> {
+    ALL_HARNESSES
+        .into_iter()
+        .filter(|harness| {
+            project
+                .sessions
+                .iter()
+                .any(|session| session.harness == *harness)
+        })
+        .collect()
+}
+
+fn harness_tag_text(harness: Harness, short: bool) -> &'static str {
+    if short {
+        harness.short_tag()
+    } else {
+        harness.tag()
+    }
+}
+
+/// Columns of the tags of `harnesses`, one space between them.
+fn harness_tags_width(harnesses: &[Harness], short: bool) -> usize {
+    harnesses
+        .iter()
+        .map(|harness| harness_tag_text(*harness, short).len() + 1)
+        .sum::<usize>()
+        .saturating_sub(1)
+}
+
+/// The tags of `harnesses`, each in its harness's color when `colors` is
+/// given (a selected row draws them in the highlight's).
+fn harness_tag_spans(
+    harnesses: &[Harness],
+    short: bool,
+    colors: Option<&[Color; ALL_HARNESSES.len()]>,
+) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    for (position, harness) in harnesses.iter().enumerate() {
+        if position > 0 {
+            spans.push(Span::raw(" "));
+        }
+        let style = match colors {
+            Some(colors) => Style::default().fg(colors[harness.index()]),
+            None => Style::default(),
+        };
+        spans.push(Span::styled(harness_tag_text(*harness, short), style));
+    }
+    spans
 }
 
 fn project_list_label(project: &ProjectRecord, mode: ProjectViewMode, max_width: usize) -> String {
@@ -1236,6 +1332,22 @@ fn render_sessions_view(
     } else {
         0
     };
+    // The tags of the project's sessions line up on the widest.
+    let harness_width = project
+        .map(|project| {
+            project
+                .sessions
+                .iter()
+                .map(|session| session.harness.tag().len())
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    // The first row of the list is "..", so a session is one below its index.
+    let selected_session = state
+        .session_state
+        .selected()
+        .and_then(|row| row.checked_sub(1));
     let items = project
         .map(|project| {
             std::iter::once(ListItem::new(Line::from("..")))
@@ -1255,9 +1367,20 @@ fn render_sessions_view(
                         format!("  [+{subagents} agents]")
                     };
                     // Combined history names each session's harness.
-                    let harness = match state.harness_filter {
-                        Some(_) => String::new(),
-                        None => format!("{:<6}  ", session.harness.key()),
+                    let harness = if state.harness_filter.is_some() {
+                        Vec::new()
+                    } else {
+                        let tag = session.harness.tag();
+                        let selected = selected_session == Some(index);
+                        let style = if selected {
+                            Style::default()
+                        } else {
+                            Style::default().fg(state.harness_colors[session.harness.index()])
+                        };
+                        vec![
+                            Span::styled(tag, style),
+                            Span::raw(" ".repeat(harness_width.saturating_sub(tag.len()) + 2)),
+                        ]
                     };
                     let machine = if machine_width > 0 {
                         let name = truncate_single_line(
@@ -1268,12 +1391,14 @@ fn render_sessions_view(
                     } else {
                         String::new()
                     };
-                    let label = format!(
-                        "{relation}  {harness}{machine}{}  {}{agents}",
+                    let mut spans = vec![Span::raw(format!("{relation}  "))];
+                    spans.extend(harness);
+                    spans.push(Span::raw(format!(
+                        "{machine}{}  {}{agents}",
                         session_started_label(session, formatter),
                         truncate_single_line(&session.title, 64)
-                    );
-                    ListItem::new(Line::from(label))
+                    )));
+                    ListItem::new(Line::from(spans))
                 }))
                 .collect::<Vec<_>>()
         })
@@ -1406,6 +1531,7 @@ fn render_project_detail(
     usage_error: Option<&str>,
     local_machine: Option<&str>,
     formatter: DisplayFormatter<'_>,
+    tags: Option<&[Color; ALL_HARNESSES.len()]>,
 ) -> Text<'static> {
     let Some(project) = project else {
         return Text::from("No projects found.");
@@ -1605,6 +1731,25 @@ fn render_project_detail(
         }
     }
 
+    // Which harnesses worked in this project, and how many sessions each.
+    if let Some(colors) = tags {
+        let mut spans = vec![Span::styled("HARNESSES", Style::default().fg(Color::Gray))];
+        for harness in project_harnesses(project) {
+            let sessions = project
+                .sessions
+                .iter()
+                .filter(|session| session.harness == harness)
+                .count();
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                harness.tag(),
+                Style::default().fg(colors[harness.index()]),
+            ));
+            spans.push(Span::raw(format!(" {}", formatter.format_usize(sessions))));
+        }
+        lines.insert(1, Line::from(spans));
+    }
+
     // The models of the project, before its checkouts.
     let models_at = lines.len().saturating_sub(1);
     lines.splice(
@@ -1626,12 +1771,30 @@ fn render_project_detail(
         )),
     ]);
 
-    for session in project.sessions.iter().take(10) {
-        lines.push(Line::from(format!(
+    let recent: Vec<&SessionSummary> = project.sessions.iter().take(10).collect();
+    let tag_width = recent
+        .iter()
+        .map(|session| session.harness.tag().len())
+        .max()
+        .unwrap_or(0);
+    for session in recent {
+        let mut spans = Vec::new();
+        if let Some(colors) = tags {
+            let tag = session.harness.tag();
+            spans.push(Span::styled(
+                tag,
+                Style::default().fg(colors[session.harness.index()]),
+            ));
+            spans.push(Span::raw(
+                " ".repeat(tag_width.saturating_sub(tag.len()) + 2),
+            ));
+        }
+        spans.push(Span::raw(format!(
             "{}  {}",
             session_started_label(session, formatter),
             truncate_single_line(&session.title, 72)
         )));
+        lines.push(Line::from(spans));
     }
 
     Text::from(lines)

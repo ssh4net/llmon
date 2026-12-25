@@ -324,6 +324,9 @@ pub fn render(frame: &mut Frame<'_>, state: &mut AppState) {
             let system_locale = state.system_locale.clone();
             let formatter = DisplayFormatter::new(state.display_style, &system_locale);
             let accent_text_color = state.accent_text_color();
+            let harness_colors = crate::harness::ALL_HARNESSES
+                .map(|harness| state.harness_themes.get(harness).text_color());
+            state.read_browser.set_harness_colors(harness_colors);
             crate::read::tui::render(
                 frame,
                 inner,
@@ -10482,6 +10485,213 @@ mod tests {
         assert!(!plain_text.contains("ALL PCS") && !plain_text.contains("PCs [m]"));
     }
 
+    /// A session of `harness` in `cwd`, for the history tests.
+    fn history_session(
+        harness: Harness,
+        id: &str,
+        cwd: &str,
+        ms: i64,
+    ) -> crate::read::scan::SessionSummary {
+        crate::read::scan::SessionSummary {
+            harness,
+            file_path: std::path::PathBuf::from(format!("/logs/{id}.jsonl")),
+            session_id: id.to_string(),
+            cwd: cwd.to_string(),
+            title: format!("title of {id}"),
+            started_at_raw: None,
+            started_at_label: "2026-09-01 10:00".to_string(),
+            started_at_sort_key_ms: ms,
+            git_branch: None,
+            git_commit: None,
+            repo_url: None,
+            model_provider: None,
+            client_version: None,
+            model: None,
+            subagent_files: Vec::new(),
+            remote: None,
+        }
+    }
+
+    fn history_project(
+        cwd: &str,
+        sessions: Vec<crate::read::scan::SessionSummary>,
+    ) -> crate::read::scan::ProjectRecord {
+        crate::read::scan::ProjectRecord {
+            stable_id: format!("path:{cwd}"),
+            logical_name: cwd.rsplit('/').next().unwrap_or(cwd).to_string(),
+            display_path: cwd.to_string(),
+            checkouts: vec![cwd.to_string()],
+            owner_session_count: sessions.len(),
+            sessions,
+            confidence: 100,
+            source_flags: crate::read::catalog::SOURCE_OWNER,
+            missing: false,
+        }
+    }
+
+    /// The history screen over one project that several harnesses worked in
+    /// and one that only Grok did.
+    fn history_state_with_mixed_projects() -> AppState {
+        let mixed = history_project(
+            "/work/mixed",
+            vec![
+                history_session(Harness::Codex, "cx", "/work/mixed", 4_000),
+                history_session(Harness::Claude, "cl", "/work/mixed", 3_000),
+                history_session(Harness::Antigravity, "ag", "/work/mixed", 2_000),
+            ],
+        );
+        let solo = history_project(
+            "/work/solo",
+            vec![history_session(Harness::Grok, "gk", "/work/solo", 1_000)],
+        );
+        let catalog = crate::read::scan::Catalog {
+            sessions_dir: std::path::PathBuf::from("/logs"),
+            projects: vec![mixed, solo],
+            files_scanned: 4,
+            files_skipped: 0,
+        };
+        let mut state = AppState::for_tests();
+        state.active_screen = ActiveScreen::Read;
+        state.read_browser = crate::read::tui::BrowserState::new(catalog);
+        state.harness_themes.codex = AccentTheme::Cyan;
+        state.harness_themes.claude = AccentTheme::Magenta;
+        state.harness_themes.antigravity = AccentTheme::Green;
+        state.harness_themes.grok = AccentTheme::Yellow;
+        state
+    }
+
+    /// Foreground color of the first cell of `word` on the first row of the
+    /// screen that has it at or after column `from_column` (and the row).
+    fn word_color(
+        state: &mut AppState,
+        width: u16,
+        height: u16,
+        line_has: &str,
+        word: &str,
+    ) -> Option<ratatui::style::Color> {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut terminal = ratatui::Terminal::new(backend).expect("test terminal");
+        terminal.draw(|frame| render(frame, state)).expect("draw");
+        let buffer = terminal.backend().buffer();
+        for y in 0..height {
+            let row: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
+            if !row.contains(line_has) {
+                continue;
+            }
+            // The frame's border characters are wider than a byte: count chars.
+            if let Some(offset) = row.rfind(word) {
+                let x = row[..offset].chars().count();
+                return Some(buffer[(u16::try_from(x).ok()?, y)].fg);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn history_names_the_harnesses_of_each_project_in_the_list_and_the_detail() {
+        let mut state = history_state_with_mixed_projects();
+        let text = render_screen_text(&mut state, 160, 40);
+        // The project list is the left half of a line, the detail the right.
+        let row = |needle: &str| {
+            text.lines()
+                .find(|line| line.contains(needle))
+                .and_then(|line| line.split("\u{2502}\u{2502}").next())
+                .unwrap_or_else(|| panic!("no row with {needle}: {text}"))
+                .to_string()
+        };
+        // Each project row ends with the tags of the harnesses that worked in it.
+        let mixed = row("/work/mixed");
+        assert!(mixed.contains("CODEX CLAUDE AGY"), "{mixed}");
+        assert!(!mixed.contains("GROK"), "{mixed}");
+        let solo = row("/work/solo");
+        assert!(solo.contains("GROK"), "{solo}");
+        assert!(!solo.contains("CODEX") && !solo.contains("AGY"), "{solo}");
+        // The detail says which harnesses and how many sessions each.
+        assert!(
+            text.contains("HARNESSES  CODEX 1  CLAUDE 1  AGY 1"),
+            "{text}"
+        );
+        // Every recent session names its harness.
+        for line in [
+            "CODEX   2026-09-01 10:00  title of cx",
+            "CLAUDE  2026-09-01 10:00  title of cl",
+            "AGY     2026-09-01 10:00  title of ag",
+        ] {
+            assert!(text.contains(line), "{line}: {text}");
+        }
+    }
+
+    #[test]
+    fn history_tags_use_the_harness_theme_colors_and_the_highlight_on_the_selected_row() {
+        let mut state = history_state_with_mixed_projects();
+        let theme = |harness: Harness| state.harness_themes.get(harness).text_color();
+        let (codex, claude, antigravity, grok) = (
+            theme(Harness::Codex),
+            theme(Harness::Claude),
+            theme(Harness::Antigravity),
+            theme(Harness::Grok),
+        );
+        assert!(
+            [codex, claude, antigravity, grok]
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == 4,
+            "the test needs four different colors"
+        );
+        // The unselected project's tag is in its harness's color.
+        assert_eq!(
+            word_color(&mut state, 160, 40, "/work/solo", "GROK"),
+            Some(grok)
+        );
+        // In the detail, each harness is in its own color.
+        assert_eq!(
+            word_color(&mut state, 160, 40, "HARNESSES", "CLAUDE"),
+            Some(claude)
+        );
+        assert_eq!(
+            word_color(&mut state, 160, 40, "HARNESSES", "AGY"),
+            Some(antigravity)
+        );
+        // The selected project's row keeps the highlight's colors.
+        assert_eq!(
+            word_color(&mut state, 160, 40, "/work/mixed", "CODEX"),
+            Some(ratatui::style::Color::Black)
+        );
+        // Changing a harness's theme changes its tag.
+        state.harness_themes.grok = AccentTheme::Red;
+        assert_eq!(
+            word_color(&mut state, 160, 40, "/work/solo", "GROK"),
+            Some(state.harness_themes.grok.text_color())
+        );
+    }
+
+    #[test]
+    fn history_tags_are_two_letters_in_a_narrow_list_and_absent_for_one_harness() {
+        let mut state = history_state_with_mixed_projects();
+        // A narrow screen: the list is too narrow for the full names.
+        let narrow = render_screen_text(&mut state, 96, 40);
+        let mixed = narrow
+            .lines()
+            .find(|line| line.contains("/work/mixed"))
+            .and_then(|line| line.split("\u{2502}\u{2502}").next())
+            .expect("mixed row");
+        assert!(mixed.contains("CX CL AG"), "{narrow}");
+        assert!(!mixed.contains("CODEX"), "{mixed}");
+
+        // A view of one harness would only repeat it: no tags, no HARNESSES.
+        state.harness_view = HarnessView::single(Harness::Codex);
+        let one = render_screen_text(&mut state, 160, 40);
+        let mixed = one
+            .lines()
+            .find(|line| line.contains("/work/mixed"))
+            .and_then(|line| line.split("\u{2502}\u{2502}").next())
+            .expect("mixed row");
+        assert!(!mixed.contains("CODEX") && !mixed.contains("CX"), "{mixed}");
+        assert!(!one.contains("HARNESSES"), "{one}");
+        assert!(!one.contains("/work/solo"), "{one}");
+    }
+
     #[test]
     fn history_lists_sessions_of_other_machines_with_their_machine() {
         use crate::read::scan::{Catalog, ProjectRecord, SessionSummary};
@@ -10581,8 +10791,8 @@ mod tests {
                 .lines()
                 .any(|line| line.contains(machine_columns) && line.contains(title))
         };
-        assert!(has_row("claude  pc-b", "Session remote-s"), "{sessions}");
-        assert!(has_row("codex   this-pc", "local title"), "{sessions}");
+        assert!(has_row("CLAUDE  pc-b", "Session remote-s"), "{sessions}");
+        assert!(has_row("CODEX   this-pc", "local title"), "{sessions}");
         // The first (newest) session is remote: its detail says where it is.
         assert!(sessions.contains("MACHINE  pc-b (Linux)"), "{sessions}");
         assert!(
